@@ -50,9 +50,21 @@ mqtt =
 	publish_cover = "yes"; // Whether to publish the cover over MQTT in binary form. This may lead to a bit of load on the broker.
 //	publish_retain = "no"; // Whether to set the retain flag on published MQTT messages. When enabled, the broker stores the last message for each topic so new subscribers receive the most recent value immediately.
 //	enable_remote = "no"; // Whether to remote control via MQTT. RC is available under `topic`/remote.
+//	publish_status = "no"; // Whether to publish "online"/"offline" at `topic`/status. See below.
 };
 ```
 **Important:** Either `publish_raw`, `publish_parsed`, or `publish_cover` need to be set in the MQTT configuration. Otherwise, no messages will be published.
+
+## Online/Offline Status
+
+With `publish_status = "yes";` in the `mqtt` section, Shairport Sync publishes a retained message at `topic`/status:
+
+* `online` -- published each time it connects to the broker.
+* `offline` -- published when Shairport Sync exits cleanly. It is also registered as the MQTT "last will", so the broker publishes it if the connection is lost without a clean disconnect.
+
+If the Shairport Sync process crashes or is killed, the operating system closes the connection and the broker publishes `offline` straight away. If the machine loses power or drops off the network, the broker only notices when the keepalive expires: about 1.5 times the 60 second keepalive, i.e. about 90 seconds.
+
+`status` is always retained, whatever `publish_retain` is set to. It says whether Shairport Sync is connected to the broker, not whether it is playing -- see `active` and `playing` for that. If you turn the option off again, the last retained message stays on the broker until you delete it, e.g. with `mosquitto_pub -t shairport/status -r -n`.
 
 ## Overall Active States
 

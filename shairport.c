@@ -1540,6 +1540,7 @@ int parse_options(int argc, char **argv) {
       config_set_lookup_bool(config.cfg, "mqtt.publish_parsed", &config.mqtt_publish_parsed);
       config_set_lookup_bool(config.cfg, "mqtt.publish_cover", &config.mqtt_publish_cover);
       config_set_lookup_bool(config.cfg, "mqtt.publish_retain", &config.mqtt_publish_retain);
+      config_set_lookup_bool(config.cfg, "mqtt.publish_status", &config.mqtt_publish_status);
       if (config.mqtt_publish_cover && !config.get_coverart) {
         die("You need to have metadata.include_cover_art enabled in order to use "
             "mqtt.publish_cover");
@@ -1674,6 +1675,7 @@ int parse_options(int argc, char **argv) {
     config_set_lookup_bool(config.cfg, "mqtt.publish_parsed", &config.mqtt_publish_parsed);
     config_set_lookup_bool(config.cfg, "mqtt.publish_cover", &config.mqtt_publish_cover);
     config_set_lookup_bool(config.cfg, "mqtt.publish_retain", &config.mqtt_publish_retain);
+    config_set_lookup_bool(config.cfg, "mqtt.publish_status", &config.mqtt_publish_status);
     if (config.mqtt_publish_cover && !config.get_coverart) {
       die("You need to have metadata.include_cover_art enabled in order to use mqtt.publish_cover");
     }
@@ -3577,6 +3579,8 @@ int main(int argc, char **argv) {
           config.mqtt_publish_cover ? "" : " not");
     debug(option_print_level, "mqtt will%s set retain flag.",
           config.mqtt_publish_retain ? "" : " not");
+    debug(option_print_level, "mqtt will%s publish online/offline status.",
+          config.mqtt_publish_status ? "" : " not");
     debug(option_print_level, "mqtt remote control is %sabled.",
           config.mqtt_enable_remote ? "en" : "dis");
     debug(option_print_level, "mqtt autodiscovery is %sabled.",
