@@ -46,6 +46,7 @@ Shairport SyNC itself).
 | `sdsc` | Source format description string (e.g. `"ALAC/44100/S16_LE/2"`), sent when the decoding chain is set up. |
 | `snam` | The name of the AirPlay client (the `X-Apple-Client-Name` string). |
 | `snua` | The user agent of the AirPlay client. |
+| `stat` | Sync statistics, about every 8 seconds of audio if `metadata.sync_stats` is enabled. Ten slash-separated fields, `"na"` if unavailable: see [MQTT.md](MQTT.md#sync-statistics). |
 | `stal` | Error: reception of a large piece of metadata (e.g., a picture) has stalled. |
 | `styp` | Stream type description (e.g. `"Classic"`, `"Realtime"`, `"Buffered"`). |
 | `svip` | The IP address used by the player for the play session. |

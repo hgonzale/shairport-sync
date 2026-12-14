@@ -79,6 +79,7 @@
 #ifdef CONFIG_METADATA
 #include "metadata/core.h"
 #include "metadata/audio_bitrate.h"
+#include "metadata/sync_stats.h"
 #endif
 
 #ifdef CONFIG_METADATA_HUB
@@ -3439,6 +3440,22 @@ static void send_classic_stream_description(const char *type, rtsp_conn_info *co
 }
 #endif
 
+#ifdef CONFIG_METADATA
+// Send the statistics as 'ssnc/stat'. A NAN value, or a column that the current print profile
+// never shows, is sent as "na". This doesn't block, so audio is never held up.
+static void send_sync_stats(double values[SYNC_STAT_COUNT]) {
+  // the statistics_print_profile column for each field
+  static const int columns[SYNC_STAT_COUNT] = {0, 1, 2, 3, 9, 10, 11, 12, 15, 16};
+  for (int i = 0; i < SYNC_STAT_COUNT; i++)
+    if (statistics_print_profile[columns[i]] == 0)
+      values[i] = NAN;
+  char text[256];
+  int length = sync_stats_format(text, sizeof(text), values);
+  if (length > 0)
+    send_ssnc_metadata('stat', text, length, 0);
+}
+#endif
+
 void player_thread_cleanup_handler(void *arg) {
   rtsp_conn_info *conn = (rtsp_conn_info *)arg;
   // debug(1, "Connection %d: player_thread_cleanup_handler start.", conn->connection_number);
@@ -4214,6 +4231,34 @@ void *player_thread_func(void *arg) {
                   debug_conn(3, conn, "tsum_of_frames: %zu.", tsum_of_frames);
                 }
               }
+#ifdef CONFIG_METADATA
+              if (config.sync_stats) {
+                double values[SYNC_STAT_COUNT];
+                for (int i = 0; i < SYNC_STAT_COUNT; i++)
+                  values[i] = NAN;
+                if (number_of_statistics != 0) {
+                  values[SYNC_STAT_SYNC_ERROR_MS] = average_sync_error;
+                  values[SYNC_STAT_SYNC_WINDOW_MS] = average_gap_ms;
+                  if (tsum_of_frames != 0) {
+                    values[SYNC_STAT_NET_SYNC_PPM] = corrections_ppm;
+                    values[SYNC_STAT_ALL_SYNC_PPM] = insertions_plus_deletions_ppm;
+                  }
+                }
+                if (minimum_dac_queue_size != UINT64_MAX)
+                  values[SYNC_STAT_MIN_DAC_QUEUE] = minimum_dac_queue_size;
+                values[SYNC_STAT_MIN_BUFFERS] = minimum_buffer_occupancy;
+                values[SYNC_STAT_MAX_BUFFERS] = maximum_buffer_occupancy;
+#ifdef CONFIG_AIRPLAY_2
+                if (conn->ap2_audio_buffer_minimum_size >= 0)
+                  values[SYNC_STAT_MIN_BUFFER_SIZE] = conn->ap2_audio_buffer_minimum_size;
+#endif
+                if (config.output->stats && conn->frame_rate_valid) {
+                  values[SYNC_STAT_OUTPUT_FPS_RAW] = conn->raw_frame_rate;
+                  values[SYNC_STAT_OUTPUT_FPS_CORRECTED] = conn->corrected_frame_rate;
+                }
+                send_sync_stats(values);
+              }
+#endif
               if (config.statistics_requested) {
                 if (at_least_one_frame_seen) {
                   do {
