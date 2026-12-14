@@ -224,6 +224,7 @@ typedef struct {
   int get_coverart;
   double metadata_progress_interval; // deprecated 0.0 means no progress reports
   double bitrate_stats_interval; // 0.0 means no bitrate stats.
+  int sync_stats;                // send the sync statistics as 'ssnc/stat'
 #endif
 
 #ifdef CONFIG_MQTT

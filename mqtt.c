@@ -342,6 +342,21 @@ void mqtt_publish(char *topic, char *data_in, uint32_t length_in) {
   }
 }
 
+// the fields of an 'ssnc/stat' payload, in order
+static void publish_sync_stats(const char *data, uint32_t length) {
+  char *topics[] = {"sync_error_ms",  "net_sync_ppm",   "all_sync_ppm", "sync_window_ms",
+                    "min_dac_queue",  "min_buffers",    "max_buffers",  "min_buffer_size",
+                    "output_fps_raw", "output_fps_corrected"};
+  uint32_t start = 0;
+  for (unsigned int i = 0; i < sizeof(topics) / sizeof(topics[0]) && start < length; i++) {
+    uint32_t end = start;
+    while (end < length && data[end] != '/')
+      end++;
+    mqtt_publish(topics[i], (char *)data + start, end - start);
+    start = end + 1;
+  }
+}
+
 // handler for incoming metadata
 void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t length) {
   if (global_mosq == NULL || connected != 1) {
@@ -454,6 +469,9 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
         break;
       case 'pvol':
         mqtt_publish("volume", data, length);
+        break;
+      case 'stat':
+        publish_sync_stats(data, length);
         break;
       case 'snam':
         mqtt_publish("client_name", data, length);

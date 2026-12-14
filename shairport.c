@@ -1226,6 +1226,8 @@ int parse_options(int argc, char **argv) {
       if (config_lookup_float(config.cfg, "metadata.bitrate_stats_interval", &dvalue)) {
         config.bitrate_stats_interval = dvalue;
       }
+
+      config_set_lookup_bool(config.cfg, "metadata.sync_stats", &config.sync_stats);
             
 
       if (config_lookup_non_empty_string(config.cfg, "metadata.socket_address", &str)) {

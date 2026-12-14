@@ -78,6 +78,11 @@
 //              frames/sample rate, for AAC and ALAC. A reset is "0/0/0".
 //    'arst' -- audio receiver statistics: missing blocks/too-late blocks/resend
 //              requests, as cumulative receiver-session totals.
+//    'stat' -- sync statistics, sent about every 8 seconds of audio if metadata.sync_stats
+//              is enabled: sync error (ms)/net sync (ppm)/all sync (ppm)/sync window (ms)/
+//              minimum DAC queue (frames)/minimum buffers/maximum buffers/minimum buffer
+//              size (bytes)/output frame rate, raw/output frame rate, corrected.
+//              A field that doesn't apply or isn't available is "na".
 //    'PICT' -- the payload is a picture, either a JPEG or a PNG. Check the
 //    first few bytes to see
 //    which.

@@ -66,6 +66,27 @@ If the Shairport Sync process crashes or is killed, the operating system closes 
 
 `status` is always retained, whatever `publish_retain` is set to. It says whether Shairport Sync is connected to the broker, not whether it is playing -- see `active` and `playing` for that. If you turn the option off again, the last retained message stays on the broker until you delete it, e.g. with `mosquitto_pub -t shairport/status -r -n`.
 
+## Sync Statistics
+
+With `sync_stats = "yes";` in the `metadata` section, Shairport Sync sends an `ssnc/stat` message about every 8 seconds of audio while it is playing. These are the figures that the `statistics` setting writes to the log (that setting does not need to be enabled). The payload is ten fields separated by slashes, always in this order:
+
+| Field | Parsed topic | Meaning |
+|---|---|---|
+| 1 | `sync_error_ms` | average sync error, in milliseconds |
+| 2 | `net_sync_ppm` | net corrections, in parts per million |
+| 3 | `all_sync_ppm` | all insertions and deletions, in parts per million |
+| 4 | `sync_window_ms` | average sync window, in milliseconds |
+| 5 | `min_dac_queue` | minimum output device queue, in frames |
+| 6 | `min_buffers` | minimum number of buffers in use |
+| 7 | `max_buffers` | maximum number of buffers in use |
+| 8 | `min_buffer_size` | minimum size of the AirPlay 2 buffered audio buffer, in bytes |
+| 9 | `output_fps_raw` | output frame rate |
+| 10 | `output_fps_corrected` | output frame rate, corrected |
+
+A field that doesn't apply to the type of stream or the output backend, or isn't available yet, is `na`. For example, `min_buffer_size` only applies to AirPlay 2 buffered streams, and the output frame rates need a backend that reports statistics, such as ALSA.
+
+With `publish_raw`, the payload appears at `topic`/ssnc/stat; with `publish_parsed`, each field has its own topic. Nothing is sent when audio stops, so these topics keep their last values (if retained).
+
 ## Overall Active States
 
 `active_start` and `active_end` represent a stable on/off flag for the current AirPlay session.
@@ -124,6 +145,7 @@ Here are the 'ssnc' codes defined so far:
  * `pfls` -- play stream flush. No arguments
  * `prsm` -- play stream resume. No arguments
  * `prgr` -- progress -- this is metadata from AirPlay consisting of RTP timestamps for the start of the current play sequence, the current play point and the end of the play sequence.
+ * `stat` -- sync statistics. See [Sync Statistics](#sync-statistics).
  * `pvol` -- play volume. The volume is sent as a string -- "airplay_volume,volume,lowest_volume,highest_volume", where "volume", "lowest_volume" and "highest_volume" are given in dB. The "airplay_volume" is what's sent by the source (e.g. iTunes) to the player, and is from 0.00 down to -30.00, with -144.00 meaning "mute". This is linear on the volume control slider of iTunes or iOS AirPlay. If the volume setting is being ignored by Shairport Sync itself, the volume, lowest_volume and highest_volume values are zero.
  * `snam` -- a device e.g. "Joe's iPhone" has started a play session. Specifically, it's the "X-Apple-Client-Name" string for AP1, or direct from the configuration Plist for AP2.
  * `snua` -- a "user agent" e.g. "iTunes/12..." has started a play session. Specifically, it's the "User-Agent" string.
@@ -145,6 +167,7 @@ The MQTT service can parse the above raw messages into a subset of human-readabl
 * `dacp_id` -- DACP ID
 * `format` -- ??
 * `genre` -- text of genre
+* `sync_error_ms`, `net_sync_ppm`, `all_sync_ppm`, `sync_window_ms`, `min_dac_queue`, `min_buffers`, `max_buffers`, `min_buffer_size`, `output_fps_raw`, `output_fps_corrected` -- see [Sync Statistics](#sync-statistics)
 * `server_ip` -- IP address of Shairport Sync that the client is connected to
 * `songalbum` --
 * `title` -- text of song title
