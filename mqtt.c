@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 
 #include "common.h"
@@ -141,6 +142,15 @@ void on_message(__attribute__((unused)) struct mosquitto *mosq,
   }
 }
 
+// publish a retained "online" or "offline" message at <topic>/status
+static void publish_status(struct mosquitto *mosq, const char *status) {
+  char statustopic[strlen(config.mqtt_topic) + sizeof("/status")];
+  snprintf(statustopic, sizeof(statustopic), "%s/status", config.mqtt_topic);
+  if (mosquitto_publish(mosq, NULL, statustopic, strlen(status), status, 1, true) !=
+      MOSQ_ERR_SUCCESS)
+    debug(1, "[MQTT]: could not publish \"%s\" to %s", status, statustopic);
+}
+
 void on_disconnect(__attribute__((unused)) struct mosquitto *mosq,
                    __attribute__((unused)) void *userdata, __attribute__((unused)) int rc) {
   connected = 0;
@@ -151,6 +161,9 @@ void on_connect(struct mosquitto *mosq, __attribute__((unused)) void *userdata,
                 __attribute__((unused)) int rc) {
   connected = 1;
   debug(2, "[MQTT]: connected");
+
+  if (config.mqtt_publish_status)
+    publish_status(mosq, "online");
 
   // subscribe if requested
   if (config.mqtt_enable_remote) {
@@ -495,6 +508,15 @@ int initialise_mqtt() {
 
   mosquitto_disconnect_callback_set(global_mosq, on_disconnect);
   mosquitto_connect_callback_set(global_mosq, on_connect);
+  // the broker publishes the will if we vanish without disconnecting
+  if (config.mqtt_publish_status) {
+    char statustopic[strlen(config.mqtt_topic) + sizeof("/status")];
+    snprintf(statustopic, sizeof(statustopic), "%s/status", config.mqtt_topic);
+    if (mosquitto_will_set(global_mosq, statustopic, strlen("offline"), "offline", 1, true) !=
+        MOSQ_ERR_SUCCESS)
+      warn("[MQTT]: Could not set the last will on %s", statustopic);
+  }
+
   if (mosquitto_connect(global_mosq, config.mqtt_hostname, config.mqtt_port, keepalive)) {
     inform("[MQTT]: Could not establish a mqtt connection");
   }
@@ -553,6 +575,16 @@ void metadata_mqtt_queue_stop() {
   pthread_cancel(metadata_mqtt_thread);
   pthread_join(metadata_mqtt_thread, NULL);
   pc_queue_delete(&metadata_mqtt_queue);
+
+  // A clean disconnect discards the will, so say "offline" ourselves first.
+  if (config.mqtt_publish_status && global_mosq != NULL && connected != 0) {
+    publish_status(global_mosq, "offline");
+    int stalled = mosquitto_disconnect(global_mosq) != MOSQ_ERR_SUCCESS;
+    // give the network thread up to a second to send both, so that exit can't hang
+    for (int i = 0; stalled == 0 && connected != 0 && i < 100; i++)
+      usleep(10000);
+    mosquitto_loop_stop(global_mosq, stalled != 0 || connected != 0);
+  }
   // debug(2, "metadata stop mqtt done.");
 }
 int send_metadata_to_mqtt_queue(const uint32_t type, const uint32_t code, const char *data,
