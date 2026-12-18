@@ -37,16 +37,13 @@
 void raw_stats_clear(raw_stats_t *s) {
   memset(s, 0, sizeof(*s));
   int64_t *numbers[] = {
-      &s->connection,       &s->session,         &s->seq,
-      &s->t_us,             &s->sample_rate,     &s->nominal_fps,
-      &s->stats_interval_ms, &s->rx_frames,       &s->missing_packets,
-      &s->late_packets,     &s->too_late_packets, &s->resend_requests,
-      &s->buffer_packets,   &s->ap2_buffer_bytes, &s->sync_samples,
-      &s->sync_error_sum,   &s->sync_window_sum_us, &s->frames_inserted,
-      &s->frames_deleted,   &s->resyncs,         &s->late_frame_drops,
-      &s->silence_frames,   &s->sync_error_frames, &s->frames_sent,
-      &s->dac_frames,       &s->dac_raw_us,      &s->dac_corrected_us,
-      &s->output_breaks,    &s->dac_queue_frames};
+      &s->seq,              &s->t_us,              &s->rx_frames,         &s->rx_bytes,
+      &s->missing_packets,  &s->late_packets,      &s->too_late_packets,  &s->resend_requests,
+      &s->buffer_packets,   &s->ap2_buffer_bytes,  &s->sync_samples,      &s->sync_error_sum,
+      &s->sync_window_sum_us, &s->frames_inserted, &s->frames_deleted,    &s->resyncs,
+      &s->late_frame_drops, &s->silence_frames,    &s->sync_error_frames, &s->frames_sent,
+      &s->dac_frames,       &s->dac_raw_us,        &s->dac_corrected_us,  &s->output_breaks,
+      &s->dac_queue_frames};
   for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++)
     *numbers[i] = RAW_STATS_NULL;
 }
@@ -131,30 +128,19 @@ int raw_stats_format_json(char *buffer, size_t size, const raw_stats_t *s) {
   json_writer w = {buffer, size, 0, 0, 1};
   put(&w, "{");
   member_number(&w, "v", RAW_STATS_VERSION);
-  member_string(&w, "instance", s->instance);
-  member_number(&w, "connection", s->connection);
-  member_number(&w, "session", s->session);
+  member_string(&w, "session", s->session);
   member_number(&w, "seq", s->seq);
   member_number(&w, "t_us", s->t_us);
 
-  object_start(&w, "context");
-  member_number(&w, "sample_rate", s->sample_rate);
-  member_number(&w, "nominal_fps", s->nominal_fps);
-  member_number(&w, "stats_interval_ms", s->stats_interval_ms);
-  member_string(&w, "stream_type", s->stream_type);
-  member_string(&w, "output_format", s->output_format);
-  member_string(&w, "backend", s->backend);
-  object_end(&w);
-
   object_start(&w, "input");
   member_number(&w, "rx_frames", s->rx_frames);
+  member_number(&w, "rx_bytes", s->rx_bytes);
   member_number(&w, "missing_packets", s->missing_packets);
   member_number(&w, "late_packets", s->late_packets);
   member_number(&w, "too_late_packets", s->too_late_packets);
   member_number(&w, "resend_requests", s->resend_requests);
   member_number(&w, "buffer_packets", s->buffer_packets);
   member_number(&w, "ap2_buffer_bytes", s->ap2_buffer_bytes);
-  member_string(&w, "clock_status", s->clock_status);
   object_end(&w);
 
   object_start(&w, "processing");
@@ -176,7 +162,6 @@ int raw_stats_format_json(char *buffer, size_t size, const raw_stats_t *s) {
   member_number(&w, "dac_corrected_us", s->dac_corrected_us);
   member_number(&w, "output_breaks", s->output_breaks);
   member_number(&w, "dac_queue_frames", s->dac_queue_frames);
-  member_string(&w, "device_state", s->device_state);
   object_end(&w);
 
   put(&w, "}");
@@ -185,26 +170,30 @@ int raw_stats_format_json(char *buffer, size_t size, const raw_stats_t *s) {
   return (int)w.used;
 }
 
-static pthread_once_t instance_once = PTHREAD_ONCE_INIT;
-static char instance_string[17];
-
-static void make_instance(void) {
-  uint64_t id = 0;
+void raw_stats_new_id(char id[17]) {
+  uint64_t value = 0;
   FILE *f = fopen("/dev/urandom", "rb");
   if (f != NULL) {
-    if (fread(&id, sizeof(id), 1, f) != 1)
-      id = 0;
+    if (fread(&value, sizeof(value), 1, f) != 1)
+      value = 0;
     fclose(f);
   }
-  if (id == 0) { // fall back to something that is at least unlikely to repeat
+  if (value == 0) { // fall back to something that is at least unlikely to repeat
+    static uint64_t calls = 0;
     struct timespec real, mono;
     clock_gettime(CLOCK_REALTIME, &real);
     clock_gettime(CLOCK_MONOTONIC, &mono);
-    id = ((uint64_t)real.tv_sec << 32) ^ (uint64_t)real.tv_nsec ^ ((uint64_t)getpid() << 16) ^
-         ((uint64_t)mono.tv_sec << 20) ^ (uint64_t)mono.tv_nsec;
+    value = ((uint64_t)real.tv_sec << 32) ^ (uint64_t)real.tv_nsec ^ ((uint64_t)getpid() << 16) ^
+            ((uint64_t)mono.tv_sec << 20) ^ (uint64_t)mono.tv_nsec ^
+            (__sync_add_and_fetch(&calls, 1) * UINT64_C(0x9E3779B97F4A7C15));
   }
-  snprintf(instance_string, sizeof(instance_string), "%016" PRIx64, id);
+  snprintf(id, 17, "%016" PRIx64, value);
 }
+
+static pthread_once_t instance_once = PTHREAD_ONCE_INIT;
+static char instance_string[17];
+
+static void make_instance(void) { raw_stats_new_id(instance_string); }
 
 const char *raw_stats_instance(void) {
   pthread_once(&instance_once, make_instance);

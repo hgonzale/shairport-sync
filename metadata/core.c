@@ -319,3 +319,23 @@ int send_ssnc_metadata(const uint32_t code, const char *data, const uint32_t len
                        const int block) {
   return send_metadata('ssnc', code, data, length, NULL, block);
 }
+
+// The output device's state, sent as 'ssnc/dvst' when it changes. Backends call this whenever
+// the state may have changed; before the metadata system is running, nothing is sent, and the
+// state is sent once it is (see main()).
+static pthread_mutex_t device_state_mutex = PTHREAD_MUTEX_INITIALIZER;
+static const char *device_state_sent = NULL;
+
+void send_device_state(const char *state) {
+  if ((metadata_running == 0) || (state == NULL))
+    return;
+  int oldState;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &oldState);
+  pthread_mutex_lock(&device_state_mutex);
+  if ((device_state_sent == NULL) || (strcmp(device_state_sent, state) != 0)) {
+    send_ssnc_metadata('dvst', state, strlen(state), 0);
+    device_state_sent = state; // the states are string constants
+  }
+  pthread_mutex_unlock(&device_state_mutex);
+  pthread_setcancelstate(oldState, NULL);
+}

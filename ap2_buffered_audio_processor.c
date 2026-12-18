@@ -275,6 +275,9 @@ void *rtp_buffered_audio_processor(void *arg) {
           if (nread > 0) {
             // got the block
             blocks_read++;                  // note, this doesn't mean they are valid audio blocks
+            pthread_mutex_lock(&conn->ab_mutex);
+            conn->raw_stats.rx_bytes += (uint64_t)nread + sizeof(data_len); // for the raw statistics
+            pthread_mutex_unlock(&conn->ab_mutex);
   
             // get the sequence number
             // see https://en.wikipedia.org/wiki/Real-time_Transport_Protocol#Packet_header

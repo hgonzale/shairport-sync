@@ -163,6 +163,56 @@ static pthread_mutex_t mqtt_state_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int mqtt_state_active = 0;
 static int mqtt_state_playing = 0;
 
+// Descriptions that change only now and then, kept and republished on each connection like the
+// state: the session's formats, the AirPlay 2 clock status and the output device state.
+typedef struct {
+  uint32_t code;     // the 'ssnc' metadata code
+  const char *topic; // published at <topic>/<this>
+  int known;
+  char value[160];
+} mqtt_description_t;
+
+static mqtt_description_t mqtt_descriptions[] = {{'sesr', "session_source", 0, ""},
+                                                 {'seso', "session_output", 0, ""},
+                                                 {'clks', "clock_status", 0, ""},
+                                                 {'dvst', "device_state", 0, ""}};
+
+static void publish_description_locked(mqtt_description_t *d) {
+  if (config.mqtt_publish_parsed && (connected == 1)) {
+    if (d->value[0] != '\0') {
+      mqtt_publish((char *)d->topic, d->value, strlen(d->value));
+    } else {
+      // a truly empty payload, not the empty_payload_substitute, so that a retained value is
+      // deleted
+      char fulltopic[strlen(config.mqtt_topic) + strlen(d->topic) + 2];
+      snprintf(fulltopic, sizeof(fulltopic), "%s/%s", config.mqtt_topic, d->topic);
+      if (mosquitto_publish(global_mosq, NULL, fulltopic, 0, NULL, 0,
+                            config.mqtt_publish_retain) != MOSQ_ERR_SUCCESS)
+        debug(1, "[MQTT]: could not clear %s", fulltopic);
+    }
+  }
+}
+
+// keep a description, and publish it if connected; returns 1 if the code is a description
+static int set_description(uint32_t code, const char *data, uint32_t length) {
+  for (size_t i = 0; i < sizeof(mqtt_descriptions) / sizeof(mqtt_descriptions[0]); i++) {
+    mqtt_description_t *d = &mqtt_descriptions[i];
+    if (d->code == code) {
+      pthread_mutex_lock(&mqtt_state_mutex);
+      if (length >= sizeof(d->value))
+        length = sizeof(d->value) - 1;
+      if (length != 0)
+        memcpy(d->value, data, length);
+      d->value[length] = '\0';
+      d->known = 1;
+      publish_description_locked(d);
+      pthread_mutex_unlock(&mqtt_state_mutex);
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // publish a retained message at <topic>/<subtopic> with QoS 1, whatever publish_retain says
 static void publish_retained(struct mosquitto *mosq, const char *subtopic, const char *payload) {
   char fulltopic[strlen(config.mqtt_topic) + strlen(subtopic) + 2];
@@ -179,10 +229,17 @@ static void make_instance_payload(void) {
     for (char *c = version; *c != '\0'; c++)
       if ((*c == '"') || (*c == '\\') || ((unsigned char)*c < 0x20))
         *c = '_';
+  char backend[32];
+  snprintf(backend, sizeof(backend), "%s",
+           (config.output != NULL) && (config.output->name != NULL) ? config.output->name : "");
+  for (char *c = backend; *c != '\0'; c++)
+    if ((*c == '"') || (*c == '\\') || ((unsigned char)*c < 0x20))
+      *c = '_';
   snprintf(instance_payload, sizeof(instance_payload),
            "{\"v\":1,\"instance\":\"%s\",\"pid\":%d,\"start_time\":%" PRId64
-           ",\"version\":\"%s\"}",
-           raw_stats_instance(), (int)getpid(), (int64_t)time(NULL), version ? version : "");
+           ",\"version\":\"%s\",\"backend\":\"%s\"}",
+           raw_stats_instance(), (int)getpid(), (int64_t)time(NULL), version ? version : "",
+           backend);
   free(version);
 }
 
@@ -221,6 +278,11 @@ void on_connect(struct mosquitto *mosq, __attribute__((unused)) void *userdata, 
   pthread_mutex_lock(&mqtt_state_mutex);
   publish_state_locked("active", mqtt_state_active);
   publish_state_locked("playing", mqtt_state_playing);
+  // restore the descriptions; an unknown clock status is published empty, clearing any left
+  // over from before a restart
+  for (size_t i = 0; i < sizeof(mqtt_descriptions) / sizeof(mqtt_descriptions[0]); i++)
+    if (mqtt_descriptions[i].known || (mqtt_descriptions[i].code == 'clks'))
+      publish_description_locked(&mqtt_descriptions[i]);
   pthread_mutex_unlock(&mqtt_state_mutex);
 
   // subscribe if requested
@@ -419,6 +481,7 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
       set_state(&mqtt_state_playing, "playing", 0);
       break;
     default:
+      set_description(code, data, length);
       break;
     }
   }
