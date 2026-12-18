@@ -2,19 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "shairport-sync/mqtt-stats/v1",
   "title": "Shairport Sync MQTT status and statistics, data model version 1",
-  "description": "Payloads of <topic>/stats (also ssnc/stat) and <topic>/instance. See MQTT-RECEIVER.md for the meaning of each field and the rules for using them.",
+  "description": "Payloads of <topic>/stats (also ssnc/stat) and <topic>/instance. The plain-text topics are described in MQTT-RECEIVER.md, with the meaning of each field and the rules for using them.",
   "$defs": {
     "stats": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "v",
-        "instance",
-        "connection",
         "session",
         "seq",
         "t_us",
-        "context",
         "input",
         "processing",
         "output"
@@ -23,19 +20,9 @@
         "v": {
           "const": 1
         },
-        "instance": {
+        "session": {
           "type": "string",
           "pattern": "^[0-9a-f]{16}$"
-        },
-        "connection": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "session": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
         },
         "seq": {
           "type": "integer",
@@ -47,105 +34,33 @@
           "minimum": 0,
           "maximum": 9007199254740991
         },
-        "context": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "sample_rate",
-            "nominal_fps",
-            "stats_interval_ms",
-            "stream_type",
-            "output_format",
-            "backend"
-          ],
-          "properties": {
-            "sample_rate": {
-              "oneOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "nominal_fps": {
-              "oneOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "stats_interval_ms": {
-              "oneOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "stream_type": {
-              "oneOf": [
-                {
-                  "enum": [
-                    "Classic",
-                    "Realtime",
-                    "Buffered"
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "output_format": {
-              "oneOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "backend": {
-              "oneOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          }
-        },
         "input": {
           "type": "object",
           "additionalProperties": false,
           "required": [
             "rx_frames",
+            "rx_bytes",
             "missing_packets",
             "late_packets",
             "too_late_packets",
             "resend_requests",
             "buffer_packets",
-            "ap2_buffer_bytes",
-            "clock_status"
+            "ap2_buffer_bytes"
           ],
           "properties": {
             "rx_frames": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rx_bytes": {
               "oneOf": [
                 {
                   "type": "integer",
@@ -223,28 +138,6 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "clock_status": {
-              "oneOf": [
-                {
-                  "enum": [
-                    "ok",
-                    "not_ready",
-                    "not_valid",
-                    "no_anchor_info",
-                    "no_master",
-                    "not_synchronised",
-                    "service_unavailable",
-                    "access_error",
-                    "data_unavailable",
-                    "version_mismatch",
-                    "unknown"
-                  ]
                 },
                 {
                   "type": "null"
@@ -387,8 +280,7 @@
             "dac_raw_us",
             "dac_corrected_us",
             "output_breaks",
-            "dac_queue_frames",
-            "device_state"
+            "dac_queue_frames"
           ],
           "properties": {
             "frames_sent": {
@@ -462,21 +354,6 @@
                   "type": "null"
                 }
               ]
-            },
-            "device_state": {
-              "oneOf": [
-                {
-                  "enum": [
-                    "playing",
-                    "connected",
-                    "disconnected",
-                    "busy"
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ]
             }
           }
         }
@@ -490,7 +367,8 @@
         "instance",
         "pid",
         "start_time",
-        "version"
+        "version",
+        "backend"
       ],
       "properties": {
         "v": {
@@ -511,6 +389,9 @@
           "maximum": 9007199254740991
         },
         "version": {
+          "type": "string"
+        },
+        "backend": {
           "type": "string"
         }
       }

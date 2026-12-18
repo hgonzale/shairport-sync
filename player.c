@@ -116,6 +116,9 @@
 
 #include "activity_monitor.h"
 
+// raw statistics sessions -- see raw_stats_start_session()
+static void raw_stats_output_configured(rtsp_conn_info *conn, ssrc_t ssrc, int ab_mutex_held);
+
 const unsigned int silent_channel_index = 65;
 const unsigned int front_mono_channel_index = 66;
 
@@ -1543,6 +1546,10 @@ uint32_t player_put_packet(uint32_t ssrc, seq_t seqno, uint32_t actual_timestamp
 #endif
   pthread_mutex_lock_and_cleanup_push(&conn->ab_mutex);
   uint64_t time_now = get_absolute_time_in_ns();
+#ifdef CONFIG_AIRPLAY_2
+  if (conn->airplay_stream_type != buffered_stream) // buffered audio is counted as it is read
+#endif
+    conn->raw_stats.rx_bytes += len; // everything that arrives, whether it is used or not
   conn->packet_count++;
   conn->packet_count_since_flush++;
   conn->time_of_last_audio_packet = time_now;
@@ -2493,6 +2500,8 @@ static abuf_t *buffer_get_frame(rtsp_conn_info *conn, int resync_requested) {
                       conn->input_rate;
 
 #endif
+                // a new output format starts a new raw statistics session
+                raw_stats_output_configured(conn, curframe->ssrc, 1);
                 // calculate the output bit depth
                 conn->output_bit_depth = 16; // default;
                 switch (FORMAT_FROM_ENCODED_FORMAT(config.current_output_configuration)) {
@@ -2911,6 +2920,8 @@ static abuf_t *buffer_get_frame(rtsp_conn_info *conn, int resync_requested) {
         debug_conn(3, conn, "setup software resampler for %s", get_ssrc_name(curframe->ssrc));
         if (curframe->ssrc != SSRC_NONE) {
           setup_software_resampler(conn, curframe->ssrc);
+          // a new source or output format starts a new raw statistics session
+          raw_stats_output_configured(conn, curframe->ssrc, 0);
         } else {
           debug_conn(1, conn, "attempt to setup_software_resampler for SSRC_NONE");
         }
@@ -3476,52 +3487,32 @@ static const char *clock_status_name(clock_status_t status) {
 
 // Send a snapshot of the raw statistics as 'ssnc/stat'. Only counters and gauges are sent; a
 // receiver derives the rates and averages. This doesn't block, so audio is never held up.
-static void send_raw_stats(rtsp_conn_info *conn) {
+static void send_raw_stats(rtsp_conn_info *conn, int ab_mutex_held) {
   static int64_t seq = 0; // only player threads send, and only the principal one plays
   raw_stats_counters_t *r = &conn->raw_stats;
   raw_stats_t s;
   raw_stats_clear(&s);
 
-  snprintf(s.instance, sizeof(s.instance), "%s", raw_stats_instance());
-  s.connection = conn->connection_number;
-  s.session = r->session;
+  s.session = r->session_valid ? r->session : NULL;
   s.seq = raw_stats_counter(++seq);
   s.t_us = raw_stats_counter(get_absolute_time_in_ns() / 1000);
 
-  // connection context
-  char output_format[64];
-  s.sample_rate = RATE_FROM_ENCODED_FORMAT(config.current_output_configuration);
-  snprintf(output_format, sizeof(output_format), "%u/%s/%u",
-           RATE_FROM_ENCODED_FORMAT(config.current_output_configuration),
-           sps_format_description_string(
-               FORMAT_FROM_ENCODED_FORMAT(config.current_output_configuration)),
-           CHANNELS_FROM_ENCODED_FORMAT(config.current_output_configuration));
-  s.output_format = output_format;
-  if (conn->input_rate != 0)
-    s.nominal_fps = conn->input_rate;
-  s.stats_interval_ms = (int64_t)(config.stats_interval * 1000.0 + 0.5);
-  s.backend = config.output->name;
-  s.stream_type = "Classic";
-#ifdef CONFIG_AIRPLAY_2
-  if (conn->airplay_type == ap_2)
-    s.stream_type = conn->airplay_stream_type == realtime_stream ? "Realtime" : "Buffered";
-#endif
-
   // input -- the receiver updates these under ab_mutex
-  pthread_mutex_lock(&conn->ab_mutex);
+  if (!ab_mutex_held)
+    pthread_mutex_lock(&conn->ab_mutex);
   s.rx_frames = raw_stats_counter(r->rx_frames);
-  s.missing_packets = raw_stats_counter(conn->missing_packets);
-  s.late_packets = raw_stats_counter(conn->late_packets);
-  s.too_late_packets = raw_stats_counter(conn->too_late_packets);
-  s.resend_requests = raw_stats_counter(conn->resend_requests);
-  pthread_mutex_unlock(&conn->ab_mutex);
+  s.rx_bytes = raw_stats_counter(r->rx_bytes);
+  s.missing_packets = raw_stats_counter(conn->missing_packets - r->missing_packets_base);
+  s.late_packets = raw_stats_counter(conn->late_packets - r->late_packets_base);
+  s.too_late_packets = raw_stats_counter(conn->too_late_packets - r->too_late_packets_base);
+  s.resend_requests = raw_stats_counter(conn->resend_requests - r->resend_requests_base);
+  if (!ab_mutex_held)
+    pthread_mutex_unlock(&conn->ab_mutex);
   s.buffer_packets = conn->buffer_occupancy;
 #ifdef CONFIG_AIRPLAY_2
-  if (conn->airplay_type == ap_2) {
-    s.clock_status = clock_status_name(conn->clock_status);
-    if ((conn->airplay_stream_type == buffered_stream) && (r->ap2_buffer_bytes >= 0))
-      s.ap2_buffer_bytes = r->ap2_buffer_bytes;
-  }
+  if ((conn->airplay_type == ap_2) && (conn->airplay_stream_type == buffered_stream) &&
+      (r->ap2_buffer_bytes >= 0))
+    s.ap2_buffer_bytes = r->ap2_buffer_bytes;
 #endif
 
   // processing
@@ -3550,7 +3541,6 @@ static void send_raw_stats(rtsp_conn_info *conn) {
   if (config.output->raw_stats) {
     output_raw_stats_t o = {NULL, 0};
     config.output->raw_stats(&o);
-    s.device_state = o.device_state;
     s.output_breaks = raw_stats_counter(o.output_breaks);
   }
 
@@ -3562,6 +3552,115 @@ static void send_raw_stats(rtsp_conn_info *conn) {
     debug(1, "Connection %d: raw statistics did not fit the buffer.", conn->connection_number);
 }
 #endif
+
+// Raw statistics sessions.
+// A session is a stretch of playback with one source format and one output format, so that the
+// counters, which are in frames, never mix two rates. It has a random identifier, sent in each
+// 'stat' message and in the 'sesr' and 'seso' descriptions, so a receiver can match them.
+// A new session starts when the player starts, and whenever the format of the audio being
+// played changes, e.g. when an AirPlay 2 buffered stream switches from ALAC to AAC.
+
+#ifdef CONFIG_METADATA
+static const char *raw_stats_stream_type(rtsp_conn_info *conn) {
+#ifdef CONFIG_AIRPLAY_2
+  if (conn->airplay_type == ap_2)
+    return conn->airplay_stream_type == realtime_stream ? "Realtime" : "Buffered";
+#else
+  (void)conn;
+#endif
+  return "Classic";
+}
+#endif
+
+// Starts a new session: a new identifier, and the counters restart from zero.
+static void raw_stats_start_session(rtsp_conn_info *conn, int ab_mutex_held) {
+  char session[17] = "";
+#ifdef CONFIG_METADATA
+  raw_stats_new_id(session);
+#endif
+  if (!ab_mutex_held)
+    pthread_mutex_lock(&conn->ab_mutex); // rx_frames and the packet counters are under it
+  memset(&conn->raw_stats, 0, sizeof(conn->raw_stats));
+  memcpy(conn->raw_stats.session, session, sizeof(session));
+  conn->raw_stats.session_valid = session[0] != '\0';
+  conn->raw_stats.frames_sent_base = conn->total_frames_sent_to_play;
+  conn->raw_stats.missing_packets_base = conn->missing_packets;
+  conn->raw_stats.late_packets_base = conn->late_packets;
+  conn->raw_stats.too_late_packets_base = conn->too_late_packets;
+  conn->raw_stats.resend_requests_base = conn->resend_requests;
+  conn->raw_stats.ap2_buffer_bytes = -1;
+  conn->raw_stats.clock_status_sent = -1;
+  if (!ab_mutex_held)
+    pthread_mutex_unlock(&conn->ab_mutex);
+  conn->raw_stats_described = 0;
+}
+
+// Ends a session: sends what was counted since the last message, so nothing is lost.
+static void raw_stats_end_session(rtsp_conn_info *conn, int ab_mutex_held) {
+#ifdef CONFIG_METADATA
+  if ((config.stats_interval > 0.0) && (conn->raw_stats.session_valid) &&
+      (conn->raw_stats.frames_since_last_message != 0)) {
+    send_raw_stats(conn, ab_mutex_held);
+    conn->raw_stats.frames_since_last_message = 0;
+  }
+#else
+  (void)conn;
+  (void)ab_mutex_held;
+#endif
+}
+
+// Called when the output is set up for audio of the given encoding. Sends the session's
+// descriptions, starting a new session first if the format has changed during this one.
+static void raw_stats_output_configured(rtsp_conn_info *conn, ssrc_t ssrc, int ab_mutex_held) {
+  if (conn->raw_stats_described) {
+    if ((conn->raw_stats_ssrc == ssrc) &&
+        (conn->raw_stats_output_configuration == config.current_output_configuration))
+      return; // set up again, e.g. after a flush, but nothing has changed
+    raw_stats_end_session(conn, ab_mutex_held);
+    raw_stats_start_session(conn, ab_mutex_held);
+    conn->raw_stats.dac_rebaseline = 1; // the device may still hold the old session's frames
+  }
+  conn->raw_stats_described = 1;
+  conn->raw_stats_ssrc = ssrc;
+  conn->raw_stats_output_configuration = config.current_output_configuration;
+#ifdef CONFIG_METADATA
+  if (conn->raw_stats.session_valid) {
+    char description[128];
+    int length = snprintf(description, sizeof(description), "%s/%s/%s", conn->raw_stats.session,
+                          raw_stats_stream_type(conn), get_ssrc_name(ssrc));
+    if ((length > 0) && ((size_t)length < sizeof(description)))
+      send_ssnc_metadata('sesr', description, length, 0);
+    length = snprintf(description, sizeof(description), "%s/%u/%s/%u", conn->raw_stats.session,
+                      RATE_FROM_ENCODED_FORMAT(config.current_output_configuration),
+                      sps_format_description_string(
+                          FORMAT_FROM_ENCODED_FORMAT(config.current_output_configuration)),
+                      CHANNELS_FROM_ENCODED_FORMAT(config.current_output_configuration));
+    if ((length > 0) && ((size_t)length < sizeof(description)))
+      send_ssnc_metadata('seso', description, length, 0);
+  }
+#endif
+}
+
+// Sends the AirPlay 2 clock status as 'ssnc/clks' when it changes during playback, and an empty
+// 'clks' when playback ends, as it means nothing then.
+static void raw_stats_clock_status(rtsp_conn_info *conn, int playback_ending) {
+#if defined(CONFIG_METADATA) && defined(CONFIG_AIRPLAY_2)
+  if (conn->airplay_type != ap_2)
+    return;
+  if (playback_ending) {
+    if (conn->raw_stats.clock_status_sent != -1)
+      send_ssnc_metadata('clks', "", 0, 0);
+    conn->raw_stats.clock_status_sent = -1;
+  } else if ((int)conn->clock_status != conn->raw_stats.clock_status_sent) {
+    const char *name = clock_status_name(conn->clock_status);
+    send_ssnc_metadata('clks', name, strlen(name), 0);
+    conn->raw_stats.clock_status_sent = (int)conn->clock_status;
+  }
+#else
+  (void)conn;
+  (void)playback_ending;
+#endif
+}
 
 void player_thread_cleanup_handler(void *arg) {
   rtsp_conn_info *conn = (rtsp_conn_info *)arg;
@@ -3578,6 +3677,8 @@ void player_thread_cleanup_handler(void *arg) {
 
   int oldState;
   pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &oldState);
+  raw_stats_end_session(conn, 0);    // the last of the raw statistics
+  raw_stats_clock_status(conn, 1);   // the clock status means nothing when not playing
   debug_conn(3, conn, "player thread main loop exit via player_thread_cleanup_handler.");
 
   if ((conn->at_least_one_frame_seen_this_session != 0) && (config.statistics_requested)) {
@@ -3866,17 +3967,7 @@ void *player_thread_func(void *arg) {
 
   conn->first_packet_timestamp = 0;
   conn->missing_packets = conn->late_packets = conn->too_late_packets = conn->resend_requests = 0;
-  {
-    // a new play session: the raw statistics counters restart from zero
-    static int32_t raw_stats_sessions = 0;
-    int32_t session = __sync_add_and_fetch(&raw_stats_sessions, 1);
-    pthread_mutex_lock(&conn->ab_mutex); // rx_frames is updated by the receiver
-    memset(&conn->raw_stats, 0, sizeof(conn->raw_stats));
-    conn->raw_stats.session = session;
-    conn->raw_stats.frames_sent_base = conn->total_frames_sent_to_play;
-    conn->raw_stats.ap2_buffer_bytes = -1;
-    pthread_mutex_unlock(&conn->ab_mutex);
-  }
+  raw_stats_start_session(conn, 0); // the format is described when the output is set up
   int sync_error_out_of_bounds =
       0; // number of times in a row that there's been a serious sync error
 
@@ -4005,6 +4096,7 @@ void *player_thread_func(void *arg) {
     abuf_t *inframe = buffer_get_frame(
         conn, request_resync); // this has a guaranteed [and needed!] cancellation point
     request_resync = 0;
+    raw_stats_clock_status(conn, 0); // sent when it changes
     if (inframe) {
 #ifdef CONFIG_METADATA
       /* Report existing player counters, independently of codec and log verbosity. */
@@ -5342,7 +5434,7 @@ void *player_thread_func(void *arg) {
             if (conn->raw_stats.frames_since_last_message >=
                 config.stats_interval *
                     RATE_FROM_ENCODED_FORMAT(config.current_output_configuration)) {
-              send_raw_stats(conn);
+              send_raw_stats(conn, 0);
               conn->raw_stats.frames_since_last_message = 0;
             }
           }

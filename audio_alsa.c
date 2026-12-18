@@ -39,6 +39,9 @@
 #include "activity_monitor.h"
 #include "audio.h"
 #include "common.h"
+#ifdef CONFIG_METADATA
+#include "metadata/core.h"
+#endif
 #include "utilities/string_utilities.h"
 
 enum alsa_backend_mode {
@@ -557,6 +560,28 @@ int frames_sent_break_occurred;
 // Underruns and write errors since the program started, for the raw statistics. Unlike
 // frames_sent_break_occurred, opening and flushing the device don't count. Under alsa_mutex.
 static uint64_t output_break_count = 0;
+
+// the output device's state, for the raw statistics and 'ssnc/dvst'
+static const char *device_state_name(void) {
+  switch (alsa_backend_state) {
+  case abm_playing:
+    return "playing";
+  case abm_connected:
+    return "connected";
+  case abm_disconnected:
+    // closed, either because it isn't needed or because it couldn't be opened
+    return alsa_handle_status == -EBUSY ? "busy" : "disconnected";
+  default:
+    return NULL;
+  }
+}
+
+// call wherever the state may have changed
+static void announce_device_state(void) {
+#ifdef CONFIG_METADATA
+  send_device_state(device_state_name());
+#endif
+}
 
 // if a device name ends in ",DEV=0", drop it. Then if it also begins with "CARD=", drop that too.
 static void simplify_and_printf_device_name(char *device_name) {
@@ -1897,21 +1922,7 @@ static void raw_stats(output_raw_stats_t *stats) {
   int oldState;
   pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &oldState); // make this un-cancellable
   pthread_mutex_lock_and_cleanup_push(&alsa_mutex);
-  switch (alsa_backend_state) {
-  case abm_playing:
-    stats->device_state = "playing";
-    break;
-  case abm_connected:
-    stats->device_state = "connected";
-    break;
-  case abm_disconnected:
-    // closed, either because it isn't needed or because it couldn't be opened
-    stats->device_state = alsa_handle_status == -EBUSY ? "busy" : "disconnected";
-    break;
-  default:
-    stats->device_state = NULL;
-    break;
-  }
+  stats->device_state = device_state_name();
   stats->output_breaks = output_break_count;
   pthread_mutex_unlock(&alsa_mutex);
   pthread_cleanup_pop(0);
@@ -2104,6 +2115,7 @@ static int do_open() {
   } else {
     debug(1, "alsa: do_open() -- output device already open.");
   }
+  announce_device_state();
   return ret;
 }
 
@@ -2129,6 +2141,7 @@ static int do_close() {
   }
   debug(3, "alsa: do_close() -- alsa_backend_state => abm_disconnected.");
   alsa_backend_state = abm_disconnected;
+  announce_device_state();
   return derr;
 }
 
@@ -2149,6 +2162,7 @@ static int sub_flush() {
     if (alsa_backend_state != abm_connected)
       debug(2, "alsa: sub_flush() -- alsa_backend_state => abm_connected.");
     alsa_backend_state = abm_connected;
+    announce_device_state();
   } else {
     debug(1, "alsa: do_flush() -- output device already closed.");
   }
@@ -2178,6 +2192,7 @@ static int play(void *buf, int samples, __attribute__((unused)) int sample_type,
     if (alsa_backend_state != abm_playing) {
       debug(2, "alsa: play() -- alsa_backend_state => abm_playing");
       alsa_backend_state = abm_playing;
+      announce_device_state();
 
       // mute_requested_internally = 0; // stop requesting a mute for backend's own
       // reasons, which might have been a flush

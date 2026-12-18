@@ -283,8 +283,14 @@ typedef struct {
 // Raw statistics for a play session, sent by send_raw_stats() -- see metadata/raw_stats.h.
 // Kept whether or not they are sent, as they cost almost nothing.
 typedef struct {
-  int64_t session;           // a new value each time the player thread starts
+  char session[17];          // random, new when playback starts and when the format changes
+  int session_valid;         // session holds an identifier
   uint64_t rx_frames;        // frames received; updated by the receiver under ab_mutex
+  uint64_t rx_bytes;         // audio bytes received from the network; under ab_mutex
+  uint64_t missing_packets_base; // the connection's packet counters when the session started
+  uint64_t late_packets_base;
+  uint64_t too_late_packets_base;
+  uint64_t resend_requests_base;
   uint64_t frames_sent;      // frames of the stream sent to the output, as in the log's figures
   uint64_t frames_sent_base; // total_frames_sent_to_play when the session started
   uint64_t sync_samples;
@@ -305,6 +311,7 @@ typedef struct {
   int dac_rebaseline;        // set on a flush: the next message carries no DAC timeline
   ssize_t ap2_buffer_bytes;  // -1 if unknown; updated by the buffered audio processor
   uint64_t frames_since_last_message;
+  int clock_status_sent;     // the clock status last sent in 'clks', or -1
 } raw_stats_counters_t;
 
 typedef struct {
@@ -574,6 +581,9 @@ typedef struct {
   ssrc_t incoming_ssrc;  // The SSRC of incoming packets. In AirPlay 2, the RTP SSRC seems to encode
                          // something about the contents of the packet -- Atmos/etc. We use it also
                          // even in AP1 as a code
+  int raw_stats_described;                  // the session's formats have been sent
+  ssrc_t raw_stats_ssrc;                    // the encoding the session was described with
+  uint32_t raw_stats_output_configuration;  // the output configuration it was described with
   ssrc_t resampler_ssrc; // the SSRC of packets for which the software resampler has been set up.
   // normally it's the same as that of incoming packets, but if the encoding of incoming packets
   // changes dynamically and the decoding chain hasn't been reset, the resampler will have to deal
