@@ -1,14 +1,17 @@
 #include <ctype.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 
 #include "common.h"
 #include "player.h"
 #include "rtsp.h"
+#include "utilities/exit.h"
 #include "utilities/string_utilities.h"
 
 #include "rtp.h"
@@ -26,6 +29,7 @@ typedef struct {
 
 #include "metadata/core.h"
 #include "metadata/pc_queue.h"
+#include "metadata/raw_stats.h"
 
 #include "mqtt.h"
 #include <mosquitto.h>
@@ -142,13 +146,57 @@ void on_message(__attribute__((unused)) struct mosquitto *mosq,
   }
 }
 
-// publish a retained "online" or "offline" message at <topic>/status
-static void publish_status(struct mosquitto *mosq, const char *status) {
-  char statustopic[strlen(config.mqtt_topic) + sizeof("/status")];
-  snprintf(statustopic, sizeof(statustopic), "%s/status", config.mqtt_topic);
-  if (mosquitto_publish(mosq, NULL, statustopic, strlen(status), status, 1, true) !=
+// Status, instance and state.
+// Only a healthy process can publish "online" or "offline". Every other way of ending -- a crash,
+// a fatal error, a kill, a power or network failure -- leaves the broker to publish the will,
+// "lost". See MQTT-RECEIVER.md.
+#define MQTT_STATUS_ONLINE "online"
+#define MQTT_STATUS_OFFLINE "offline"
+#define MQTT_STATUS_LOST "lost"
+
+static char instance_payload[512]; // made once per process, before the first connection
+
+// 'active' and 'playing' are tracked even while disconnected, and republished on each connection,
+// so that a restart clears them and a reconnection restores them. The mutex keeps a change and
+// its publication in the same order as a republication.
+static pthread_mutex_t mqtt_state_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int mqtt_state_active = 0;
+static int mqtt_state_playing = 0;
+
+// publish a retained message at <topic>/<subtopic> with QoS 1, whatever publish_retain says
+static void publish_retained(struct mosquitto *mosq, const char *subtopic, const char *payload) {
+  char fulltopic[strlen(config.mqtt_topic) + strlen(subtopic) + 2];
+  snprintf(fulltopic, sizeof(fulltopic), "%s/%s", config.mqtt_topic, subtopic);
+  if (mosquitto_publish(mosq, NULL, fulltopic, strlen(payload), payload, 1, true) !=
       MOSQ_ERR_SUCCESS)
-    debug(1, "[MQTT]: could not publish \"%s\" to %s", status, statustopic);
+    debug(1, "[MQTT]: could not publish \"%s\" to %s", payload, fulltopic);
+}
+
+static void make_instance_payload(void) {
+  char *version = get_version_string();
+  // the version string is made from fixed words, but don't let it break the JSON
+  if (version != NULL)
+    for (char *c = version; *c != '\0'; c++)
+      if ((*c == '"') || (*c == '\\') || ((unsigned char)*c < 0x20))
+        *c = '_';
+  snprintf(instance_payload, sizeof(instance_payload),
+           "{\"v\":1,\"instance\":\"%s\",\"pid\":%d,\"start_time\":%" PRId64
+           ",\"version\":\"%s\"}",
+           raw_stats_instance(), (int)getpid(), (int64_t)time(NULL), version ? version : "");
+  free(version);
+}
+
+static void publish_state_locked(const char *topic, int value) {
+  if (config.mqtt_publish_parsed && (connected == 1))
+    mqtt_publish((char *)topic, value ? "1" : "0", 1);
+}
+
+// keep the state, and publish it if connected
+static void set_state(int *state, const char *topic, int value) {
+  pthread_mutex_lock(&mqtt_state_mutex);
+  *state = value;
+  publish_state_locked(topic, value);
+  pthread_mutex_unlock(&mqtt_state_mutex);
 }
 
 void on_disconnect(__attribute__((unused)) struct mosquitto *mosq,
@@ -157,13 +205,23 @@ void on_disconnect(__attribute__((unused)) struct mosquitto *mosq,
   debug(2, "[MQTT]: disconnected");
 }
 
-void on_connect(struct mosquitto *mosq, __attribute__((unused)) void *userdata,
-                __attribute__((unused)) int rc) {
+void on_connect(struct mosquitto *mosq, __attribute__((unused)) void *userdata, int rc) {
+  if (rc != 0) { // the broker refused the connection
+    debug(1, "[MQTT]: connection refused: \"%s\"", mosquitto_connack_string(rc));
+    return;
+  }
   connected = 1;
   debug(2, "[MQTT]: connected");
 
-  if (config.mqtt_publish_status)
-    publish_status(mosq, "online");
+  if (config.mqtt_publish_status) {
+    publish_retained(mosq, "status", MQTT_STATUS_ONLINE);
+    publish_retained(mosq, "instance", instance_payload);
+  }
+  // restore 'active' and 'playing' -- after a restart, this clears them
+  pthread_mutex_lock(&mqtt_state_mutex);
+  publish_state_locked("active", mqtt_state_active);
+  publish_state_locked("playing", mqtt_state_playing);
+  pthread_mutex_unlock(&mqtt_state_mutex);
 
   // subscribe if requested
   if (config.mqtt_enable_remote) {
@@ -342,23 +400,28 @@ void mqtt_publish(char *topic, char *data_in, uint32_t length_in) {
   }
 }
 
-// the fields of an 'ssnc/stat' payload, in order
-static void publish_sync_stats(const char *data, uint32_t length) {
-  char *topics[] = {"sync_error_ms",  "net_sync_ppm",   "all_sync_ppm", "sync_window_ms",
-                    "min_dac_queue",  "min_buffers",    "max_buffers",  "min_buffer_size",
-                    "output_fps_raw", "output_fps_corrected"};
-  uint32_t start = 0;
-  for (unsigned int i = 0; i < sizeof(topics) / sizeof(topics[0]) && start < length; i++) {
-    uint32_t end = start;
-    while (end < length && data[end] != '/')
-      end++;
-    mqtt_publish(topics[i], (char *)data + start, end - start);
-    start = end + 1;
-  }
-}
-
 // handler for incoming metadata
 void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t length) {
+  // keep track of the state even when not connected
+  if (type == 'ssnc') {
+    switch (code) {
+    case 'abeg':
+      set_state(&mqtt_state_active, "active", 1);
+      break;
+    case 'aend':
+      set_state(&mqtt_state_active, "active", 0);
+      break;
+    case 'pbeg':
+    case 'prsm':
+      set_state(&mqtt_state_playing, "playing", 1);
+      break;
+    case 'pend':
+      set_state(&mqtt_state_playing, "playing", 0);
+      break;
+    default:
+      break;
+    }
+  }
   if (global_mosq == NULL || connected != 1) {
     debug(3, "[MQTT]: Client not connected, skipping metadata handling");
     return;
@@ -410,14 +473,12 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
     } else if (type == 'ssnc') {
       switch (code) {
       case 'abeg':
-        mqtt_publish("active", "1", 1);
         mqtt_publish("active_start", data, length);
         break;
       case 'acre':
         mqtt_publish("active_remote_id", data, length);
         break;
       case 'aend':
-        mqtt_publish("active", "0", 1);
         mqtt_publish("active_end", data, length);
         break;
       case 'clip':
@@ -448,11 +509,9 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
         mqtt_publish("output_frame_rate", data, length);
         break;
       case 'pbeg':
-        mqtt_publish("playing", "1", 1);
         mqtt_publish("play_start", data, length);
         break;
       case 'pend':
-        mqtt_publish("playing", "0", 1);
         mqtt_publish("play_end", data, length);
         break;
       case 'pfls':
@@ -464,14 +523,13 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
         }
         break;
       case 'prsm':
-        mqtt_publish("playing", "1", 1);
         mqtt_publish("play_resume", data, length);
         break;
       case 'pvol':
         mqtt_publish("volume", data, length);
         break;
-      case 'stat':
-        publish_sync_stats(data, length);
+      case 'stat': // raw statistics, already JSON -- see MQTT-RECEIVER.md
+        mqtt_publish("stats", data, length);
         break;
       case 'snam':
         mqtt_publish("client_name", data, length);
@@ -498,7 +556,8 @@ int initialise_mqtt() {
     debug(1, "[MQTT]: Not initialized, as the hostname is not set");
     return 0;
   }
-  int keepalive = 60;
+  int keepalive = config.mqtt_keepalive != 0 ? config.mqtt_keepalive : 60;
+  make_instance_payload();
   mosquitto_lib_init();
   if (!(global_mosq = mosquitto_new(config.service_name, true, NULL))) {
     die("[MQTT]: FATAL: Could not create mosquitto object!");
@@ -530,7 +589,8 @@ int initialise_mqtt() {
   if (config.mqtt_publish_status) {
     char statustopic[strlen(config.mqtt_topic) + sizeof("/status")];
     snprintf(statustopic, sizeof(statustopic), "%s/status", config.mqtt_topic);
-    if (mosquitto_will_set(global_mosq, statustopic, strlen("offline"), "offline", 1, true) !=
+    if (mosquitto_will_set(global_mosq, statustopic, strlen(MQTT_STATUS_LOST), MQTT_STATUS_LOST, 1,
+                           true) !=
         MOSQ_ERR_SUCCESS)
       warn("[MQTT]: Could not set the last will on %s", statustopic);
   }
@@ -594,9 +654,13 @@ void metadata_mqtt_queue_stop() {
   pthread_join(metadata_mqtt_thread, NULL);
   pc_queue_delete(&metadata_mqtt_queue);
 
-  // A clean disconnect discards the will, so say "offline" ourselves first.
-  if (config.mqtt_publish_status && global_mosq != NULL && connected != 0) {
-    publish_status(global_mosq, "offline");
+  // Say goodbye only if an operator or service manager asked us to stop (SIGTERM, SIGINT).
+  // On any other exit, e.g. a fatal error, stay connected until the process ends: the operating
+  // system then closes the connection without a disconnect, and the broker publishes the will.
+  // A clean disconnect discards the will, so publish "offline" ourselves first.
+  if (config.mqtt_publish_status && global_mosq != NULL && connected != 0 &&
+      exit_was_requested_by_signal()) {
+    publish_retained(global_mosq, "status", MQTT_STATUS_OFFLINE);
     int stalled = mosquitto_disconnect(global_mosq) != MOSQ_ERR_SUCCESS;
     // give the network thread up to a second to send both, so that exit can't hang
     for (int i = 0; stalled == 0 && connected != 0 && i < 100; i++)

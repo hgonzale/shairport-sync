@@ -43,6 +43,7 @@ SOFTWARE.
 
 volatile sig_atomic_t exit_request_flag = 0;
 volatile sig_atomic_t exit_status = EXIT_SUCCESS;
+volatile sig_atomic_t exit_requested_by_signal = 0;
 
 pthread_t exit_manager_thread;
 
@@ -70,3 +71,10 @@ void exit_request(const int exit_status_requested) {
   exit_status = exit_status_requested; // EXIT_SUCCESS or EXIT_FAILURE
   exit_request_flag = 1;               // ask for exit
 }
+
+void exit_request_by_signal(const int exit_status_requested) {
+  exit_requested_by_signal = 1; // set before the request, so the exit handlers will see it
+  exit_request(exit_status_requested);
+}
+
+int exit_was_requested_by_signal(void) { return exit_requested_by_signal != 0; }

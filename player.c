@@ -79,7 +79,7 @@
 #ifdef CONFIG_METADATA
 #include "metadata/core.h"
 #include "metadata/audio_bitrate.h"
-#include "metadata/sync_stats.h"
+#include "metadata/raw_stats.h"
 #endif
 
 #ifdef CONFIG_METADATA_HUB
@@ -359,6 +359,7 @@ void reset_buffer(rtsp_conn_info *conn) {
     config.output->flush(); // no cancellation points
                             //            debug(1, "reset_buffer: flush output device.");
   }
+  conn->raw_stats.dac_rebaseline = 1; // the output timeline has a discontinuity
 }
 
 // returns the total number of blocks and the number occupied, but not their size,
@@ -1691,6 +1692,7 @@ uint32_t player_put_packet(uint32_t ssrc, seq_t seqno, uint32_t actual_timestamp
       if (input_packets_used != 0) {
         abuf->ready = 1;
         abuf->status = 0; // signifying that it was received
+        conn->raw_stats.rx_frames += input_packets_used; // ab_mutex is held
         abuf->timestamp = actual_timestamp;
         abuf->timestamp_gap = timestamp_gap; // needed to decide if a resync is needed
         abuf->sequence_number = seqno;
@@ -1740,6 +1742,7 @@ uint32_t player_put_packet(uint32_t ssrc, seq_t seqno, uint32_t actual_timestamp
       abuf->timestamp = actual_timestamp;
       abuf->timestamp_gap = timestamp_gap;
       abuf->sequence_number = seqno;
+      conn->raw_stats.rx_frames += input_packets_used; // ab_mutex is held
 #else
       debug(1, "FFMPEG support has not been included, so the packet is discarded.");
       abuf->ready = 0;
@@ -2172,6 +2175,7 @@ static abuf_t *buffer_get_frame(rtsp_conn_info *conn, int resync_requested) {
             config.output->flush(); // no cancellation points
             debug(2, "flush request: flush output device.");
           }
+          conn->raw_stats.dac_rebaseline = 1; // the output timeline has a discontinuity
         }
         conn->flush_output_flushed = 1;
       }
@@ -3432,18 +3436,121 @@ static void send_classic_stream_description(const char *type, rtsp_conn_info *co
 #endif
 
 #ifdef CONFIG_METADATA
-// Send the statistics as 'ssnc/stat'. A NAN value, or a column that the current print profile
-// never shows, is sent as "na". This doesn't block, so audio is never held up.
-static void send_sync_stats(double values[SYNC_STAT_COUNT]) {
-  // the statistics_print_profile column for each field
-  static const int columns[SYNC_STAT_COUNT] = {0, 1, 2, 3, 9, 10, 11, 12, 15, 16};
-  for (int i = 0; i < SYNC_STAT_COUNT; i++)
-    if (statistics_print_profile[columns[i]] == 0)
-      values[i] = NAN;
-  char text[256];
-  int length = sync_stats_format(text, sizeof(text), values);
+#ifdef CONFIG_AIRPLAY_2
+static const char *clock_status_name(clock_status_t status) {
+  switch (status) {
+  case clock_no_anchor_info:
+    return "no_anchor_info";
+  case clock_ok:
+    return "ok";
+  case clock_service_unavailable:
+    return "service_unavailable";
+  case clock_access_error:
+    return "access_error";
+  case clock_data_unavailable:
+    return "data_unavailable";
+  case clock_no_master:
+    return "no_master";
+  case clock_version_mismatch:
+    return "version_mismatch";
+  case clock_not_synchronised:
+    return "not_synchronised";
+  case clock_not_valid:
+    return "not_valid";
+  case clock_not_ready:
+    return "not_ready";
+  default:
+    return "unknown";
+  }
+}
+#endif
+
+// Send a snapshot of the raw statistics as 'ssnc/stat'. Only counters and gauges are sent; a
+// receiver derives the rates and averages. This doesn't block, so audio is never held up.
+static void send_raw_stats(rtsp_conn_info *conn) {
+  static int64_t seq = 0; // only player threads send, and only the principal one plays
+  raw_stats_counters_t *r = &conn->raw_stats;
+  raw_stats_t s;
+  raw_stats_clear(&s);
+
+  snprintf(s.instance, sizeof(s.instance), "%s", raw_stats_instance());
+  s.connection = conn->connection_number;
+  s.session = r->session;
+  s.seq = raw_stats_counter(++seq);
+  s.t_us = raw_stats_counter(get_absolute_time_in_ns() / 1000);
+
+  // connection context
+  char output_format[64];
+  s.sample_rate = RATE_FROM_ENCODED_FORMAT(config.current_output_configuration);
+  snprintf(output_format, sizeof(output_format), "%u/%s/%u",
+           RATE_FROM_ENCODED_FORMAT(config.current_output_configuration),
+           sps_format_description_string(
+               FORMAT_FROM_ENCODED_FORMAT(config.current_output_configuration)),
+           CHANNELS_FROM_ENCODED_FORMAT(config.current_output_configuration));
+  s.output_format = output_format;
+  if (conn->input_rate != 0)
+    s.nominal_fps = conn->input_rate;
+  s.stats_interval_ms = (int64_t)(config.stats_interval * 1000.0 + 0.5);
+  s.backend = config.output->name;
+  s.stream_type = "Classic";
+#ifdef CONFIG_AIRPLAY_2
+  if (conn->airplay_type == ap_2)
+    s.stream_type = conn->airplay_stream_type == realtime_stream ? "Realtime" : "Buffered";
+#endif
+
+  // input -- the receiver updates these under ab_mutex
+  pthread_mutex_lock(&conn->ab_mutex);
+  s.rx_frames = raw_stats_counter(r->rx_frames);
+  s.missing_packets = raw_stats_counter(conn->missing_packets);
+  s.late_packets = raw_stats_counter(conn->late_packets);
+  s.too_late_packets = raw_stats_counter(conn->too_late_packets);
+  s.resend_requests = raw_stats_counter(conn->resend_requests);
+  pthread_mutex_unlock(&conn->ab_mutex);
+  s.buffer_packets = conn->buffer_occupancy;
+#ifdef CONFIG_AIRPLAY_2
+  if (conn->airplay_type == ap_2) {
+    s.clock_status = clock_status_name(conn->clock_status);
+    if ((conn->airplay_stream_type == buffered_stream) && (r->ap2_buffer_bytes >= 0))
+      s.ap2_buffer_bytes = r->ap2_buffer_bytes;
+  }
+#endif
+
+  // processing
+  s.sync_samples = raw_stats_counter(r->sync_samples);
+  s.sync_error_sum = raw_stats_signed(r->sync_error_sum);
+  s.sync_window_sum_us = raw_stats_signed(r->sync_window_sum_ns / 1000);
+  s.frames_inserted = raw_stats_counter(r->frames_inserted);
+  s.frames_deleted = raw_stats_counter(r->frames_deleted);
+  s.resyncs = raw_stats_counter(r->resyncs);
+  s.late_frame_drops = raw_stats_counter(r->late_frame_drops);
+  s.silence_frames = raw_stats_counter(r->silence_frames);
+  if (r->sync_error_valid)
+    s.sync_error_frames = raw_stats_signed(r->sync_error_frames);
+
+  // output
+  s.frames_sent = raw_stats_counter(r->frames_sent);
+  if (r->dac_valid) {
+    s.dac_queue_frames = raw_stats_counter(r->dac_queue_frames);
+    if (r->dac_rebaseline == 0) { // after a flush, leave the timeline out of one message
+      s.dac_frames = raw_stats_counter(r->dac_frames);
+      s.dac_raw_us = raw_stats_counter(r->dac_raw_ns / 1000);
+      s.dac_corrected_us = raw_stats_counter(r->dac_corrected_ns / 1000);
+    }
+  }
+  r->dac_rebaseline = 0;
+  if (config.output->raw_stats) {
+    output_raw_stats_t o = {NULL, 0};
+    config.output->raw_stats(&o);
+    s.device_state = o.device_state;
+    s.output_breaks = raw_stats_counter(o.output_breaks);
+  }
+
+  char text[2048];
+  int length = raw_stats_format_json(text, sizeof(text), &s);
   if (length > 0)
     send_ssnc_metadata('stat', text, length, 0);
+  else
+    debug(1, "Connection %d: raw statistics did not fit the buffer.", conn->connection_number);
 }
 #endif
 
@@ -3755,6 +3862,17 @@ void *player_thread_func(void *arg) {
 
   conn->first_packet_timestamp = 0;
   conn->missing_packets = conn->late_packets = conn->too_late_packets = conn->resend_requests = 0;
+  {
+    // a new play session: the raw statistics counters restart from zero
+    static int32_t raw_stats_sessions = 0;
+    int32_t session = __sync_add_and_fetch(&raw_stats_sessions, 1);
+    pthread_mutex_lock(&conn->ab_mutex); // rx_frames is updated by the receiver
+    memset(&conn->raw_stats, 0, sizeof(conn->raw_stats));
+    conn->raw_stats.session = session;
+    conn->raw_stats.frames_sent_base = conn->total_frames_sent_to_play;
+    conn->raw_stats.ap2_buffer_bytes = -1;
+    pthread_mutex_unlock(&conn->ab_mutex);
+  }
   int sync_error_out_of_bounds =
       0; // number of times in a row that there's been a serious sync error
 
@@ -3933,6 +4051,7 @@ void *player_thread_func(void *arg) {
               free(silence);
               frames_played += conn->frames_per_packet;
               conn->total_frames_sent_to_play += conn->frames_per_packet;
+              conn->raw_stats.silence_frames += conn->frames_per_packet;
             }
           } else {
             // process the frame
@@ -4223,34 +4342,6 @@ void *player_thread_func(void *arg) {
                   debug(3, "tsum_of_frames: %zu.", tsum_of_frames);
                 }
               }
-#ifdef CONFIG_METADATA
-              if (config.sync_stats) {
-                double values[SYNC_STAT_COUNT];
-                for (int i = 0; i < SYNC_STAT_COUNT; i++)
-                  values[i] = NAN;
-                if (number_of_statistics != 0) {
-                  values[SYNC_STAT_SYNC_ERROR_MS] = average_sync_error;
-                  values[SYNC_STAT_SYNC_WINDOW_MS] = average_gap_ms;
-                  if (tsum_of_frames != 0) {
-                    values[SYNC_STAT_NET_SYNC_PPM] = corrections_ppm;
-                    values[SYNC_STAT_ALL_SYNC_PPM] = insertions_plus_deletions_ppm;
-                  }
-                }
-                if (minimum_dac_queue_size != UINT64_MAX)
-                  values[SYNC_STAT_MIN_DAC_QUEUE] = minimum_dac_queue_size;
-                values[SYNC_STAT_MIN_BUFFERS] = minimum_buffer_occupancy;
-                values[SYNC_STAT_MAX_BUFFERS] = maximum_buffer_occupancy;
-#ifdef CONFIG_AIRPLAY_2
-                if (conn->ap2_audio_buffer_minimum_size >= 0)
-                  values[SYNC_STAT_MIN_BUFFER_SIZE] = conn->ap2_audio_buffer_minimum_size;
-#endif
-                if (config.output->stats && conn->frame_rate_valid) {
-                  values[SYNC_STAT_OUTPUT_FPS_RAW] = conn->raw_frame_rate;
-                  values[SYNC_STAT_OUTPUT_FPS_CORRECTED] = conn->corrected_frame_rate;
-                }
-                send_sync_stats(values);
-              }
-#endif
               if (config.statistics_requested) {
                 if (at_least_one_frame_seen) {
                   do {
@@ -4463,6 +4554,20 @@ void *player_thread_func(void *arg) {
             }
             
             conn->frames_played = conn->total_frames_sent_to_play - current_delay;
+
+            // the output device's timeline, for the raw statistics. It includes any silence
+            // used to fill the device, which frames_sent doesn't.
+            if (resp == 0) {
+              uint64_t frames_sent_this_session =
+                  conn->total_frames_sent_to_play - conn->raw_stats.frames_sent_base;
+              conn->raw_stats.dac_valid = current_delay <= frames_sent_this_session;
+              conn->raw_stats.dac_frames = frames_sent_this_session - current_delay;
+              conn->raw_stats.dac_raw_ns = delay_measurement_time;
+              conn->raw_stats.dac_corrected_ns = get_monotonic_time_in_ns();
+              conn->raw_stats.dac_queue_frames = current_delay;
+            } else {
+              conn->raw_stats.dac_valid = 0;
+            }
             
 #ifdef CONFIG_METADATA_HUB
             // Get or calculate the timestamp of the frame at the top of the queue
@@ -4638,6 +4743,7 @@ void *player_thread_func(void *arg) {
                       free(silence);
                       frames_played += gap;
                       conn->total_frames_sent_to_play += gap;
+                      conn->raw_stats.silence_frames += gap;
                       // debug(1,"sent %d frames of silence.", gap);
                       sync_error_ns = 0; // don't invoke any sync checking
                       sync_error = 0;
@@ -4683,6 +4789,8 @@ void *player_thread_func(void *arg) {
 
                   tsum_of_gaps = tsum_of_gaps + sync_samples_second_highest_error -
                                  sync_samples_second_lowest_error;
+                  conn->raw_stats.sync_window_sum_ns +=
+                      sync_samples_second_highest_error - sync_samples_second_lowest_error;
 
                   int64_t centered_sync_error_ns =
                       (sync_samples_second_highest_error + sync_samples_second_lowest_error) / 2;
@@ -4784,7 +4892,9 @@ void *player_thread_func(void *arg) {
 
                 if (centered_sync_error_time < 0) {
                   request_resync = 1; // ask for a resync
+                  conn->raw_stats.resyncs++;
                 } else {
+                  conn->raw_stats.late_frame_drops++; // the frame is not played
                   int16_t occ = conn->ab_write - conn->ab_read;
                   debug(2,
                         "drop late packet, timestamp: %u,  late by: %.3f ms, packets remaining in "
@@ -5191,6 +5301,7 @@ void *player_thread_func(void *arg) {
             }
           }
           tsum_of_frames = tsum_of_frames + frames_played;
+          conn->raw_stats.frames_sent += frames_played; // the same frames, for the raw statistics
           if (frames_played) {
             number_of_statistics++;
             frames_since_last_stats_logged += frames_played;
@@ -5200,7 +5311,27 @@ void *player_thread_func(void *arg) {
             tsum_of_corrections = tsum_of_corrections + amount_to_stuff;
             tsum_of_insertions_and_deletions =
                 tsum_of_insertions_and_deletions + abs(amount_to_stuff);
+            // the same figures, cumulative, for the raw statistics
+            conn->raw_stats.sync_samples++;
+            conn->raw_stats.sync_error_sum += sync_error;
+            conn->raw_stats.sync_error_frames = sync_error;
+            conn->raw_stats.sync_error_valid = 1;
+            if (amount_to_stuff > 0)
+              conn->raw_stats.frames_inserted += amount_to_stuff;
+            else if (amount_to_stuff < 0)
+              conn->raw_stats.frames_deleted -= amount_to_stuff;
           }
+#ifdef CONFIG_METADATA
+          if ((config.stats_interval > 0.0) && (frames_played != 0)) {
+            conn->raw_stats.frames_since_last_message += frames_played;
+            if (conn->raw_stats.frames_since_last_message >=
+                config.stats_interval *
+                    RATE_FROM_ENCODED_FORMAT(config.current_output_configuration)) {
+              send_raw_stats(conn);
+              conn->raw_stats.frames_since_last_message = 0;
+            }
+          }
+#endif
         }
         // free buffers and mark the frame as finished
 #ifdef CONFIG_FFMPEG
