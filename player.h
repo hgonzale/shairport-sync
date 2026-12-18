@@ -280,8 +280,8 @@ typedef struct {
 
 #endif
 
-// Raw statistics for a play session, sent by send_raw_stats() -- see metadata/raw_stats.h.
-// Kept whether or not they are sent, as they cost almost nothing.
+// Raw statistics for a session, sent by send_raw_stats(), see metadata/raw_stats.h. Always kept:
+// they cost almost nothing.
 typedef struct {
   char session[17];          // random, new when playback starts and when the format changes
   int session_valid;         // session holds an identifier

@@ -146,25 +146,23 @@ void on_message(__attribute__((unused)) struct mosquitto *mosq,
   }
 }
 
-// Status, instance and state.
-// Only a healthy process can publish "online" or "offline". Every other way of ending -- a crash,
-// a fatal error, a kill, a power or network failure -- leaves the broker to publish the will,
-// "lost". See MQTT-RECEIVER.md.
+// Status, instance and state. Shairport Sync publishes only "online" and, when stopped by a
+// signal, "offline". Any other exit leaves the broker to publish the will, "lost".
+// See MQTT-RECEIVER.md.
 #define MQTT_STATUS_ONLINE "online"
 #define MQTT_STATUS_OFFLINE "offline"
 #define MQTT_STATUS_LOST "lost"
 
 static char instance_payload[512]; // made once per process, before the first connection
 
-// 'active' and 'playing' are tracked even while disconnected, and republished on each connection,
-// so that a restart clears them and a reconnection restores them. The mutex keeps a change and
-// its publication in the same order as a republication.
+// 'active' and 'playing' are tracked while disconnected and republished on each connection. The
+// mutex keeps a change and its publication ordered with a republication.
 static pthread_mutex_t mqtt_state_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int mqtt_state_active = 0;
 static int mqtt_state_playing = 0;
 
-// Descriptions that change only now and then, kept and republished on each connection like the
-// state: the session's formats, the AirPlay 2 clock status and the output device state.
+// Session formats, clock status and device state: kept and republished on each connection, like
+// 'active' and 'playing'.
 typedef struct {
   uint32_t code;     // the 'ssnc' metadata code
   const char *topic; // published at <topic>/<this>
@@ -182,8 +180,7 @@ static void publish_description_locked(mqtt_description_t *d) {
     if (d->value[0] != '\0') {
       mqtt_publish((char *)d->topic, d->value, strlen(d->value));
     } else {
-      // a truly empty payload, not the empty_payload_substitute, so that a retained value is
-      // deleted
+      // zero length, bypassing empty_payload_substitute, so the retained value is deleted
       char fulltopic[strlen(config.mqtt_topic) + strlen(d->topic) + 2];
       snprintf(fulltopic, sizeof(fulltopic), "%s/%s", config.mqtt_topic, d->topic);
       if (mosquitto_publish(global_mosq, NULL, fulltopic, 0, NULL, 0,
@@ -274,12 +271,11 @@ void on_connect(struct mosquitto *mosq, __attribute__((unused)) void *userdata, 
     publish_retained(mosq, "status", MQTT_STATUS_ONLINE);
     publish_retained(mosq, "instance", instance_payload);
   }
-  // restore 'active' and 'playing' -- after a restart, this clears them
+  // restore 'active' and 'playing'; after a restart, this clears them
   pthread_mutex_lock(&mqtt_state_mutex);
   publish_state_locked("active", mqtt_state_active);
   publish_state_locked("playing", mqtt_state_playing);
-  // restore the descriptions; an unknown clock status is published empty, clearing any left
-  // over from before a restart
+  // restore the descriptions; an unknown clock status is sent empty to clear a stale one
   for (size_t i = 0; i < sizeof(mqtt_descriptions) / sizeof(mqtt_descriptions[0]); i++)
     if (mqtt_descriptions[i].known || (mqtt_descriptions[i].code == 'clks'))
       publish_description_locked(&mqtt_descriptions[i]);
@@ -591,7 +587,7 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
       case 'pvol':
         mqtt_publish("volume", data, length);
         break;
-      case 'stat': // raw statistics, already JSON -- see MQTT-RECEIVER.md
+      case 'stat': // raw statistics, already JSON, see MQTT-RECEIVER.md
         mqtt_publish("stats", data, length);
         break;
       case 'snam':

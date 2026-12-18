@@ -116,7 +116,7 @@
 
 #include "activity_monitor.h"
 
-// raw statistics sessions -- see raw_stats_start_session()
+// raw statistics sessions, see raw_stats_start_session()
 static void raw_stats_output_configured(rtsp_conn_info *conn, ssrc_t ssrc, int ab_mutex_held);
 
 const unsigned int silent_channel_index = 65;
@@ -3485,8 +3485,7 @@ static const char *clock_status_name(clock_status_t status) {
 }
 #endif
 
-// Send a snapshot of the raw statistics as 'ssnc/stat'. Only counters and gauges are sent; a
-// receiver derives the rates and averages. This doesn't block, so audio is never held up.
+// Sends a snapshot of the raw statistics as 'ssnc/stat'. Non-blocking, so audio is never held up.
 static void send_raw_stats(rtsp_conn_info *conn, int ab_mutex_held) {
   static int64_t seq = 0; // only player threads send, and only the principal one plays
   raw_stats_counters_t *r = &conn->raw_stats;
@@ -3497,7 +3496,7 @@ static void send_raw_stats(rtsp_conn_info *conn, int ab_mutex_held) {
   s.seq = raw_stats_counter(++seq);
   s.t_us = raw_stats_counter(get_absolute_time_in_ns() / 1000);
 
-  // input -- the receiver updates these under ab_mutex
+  // input: the receiver updates these under ab_mutex
   if (!ab_mutex_held)
     pthread_mutex_lock(&conn->ab_mutex);
   s.rx_frames = raw_stats_counter(r->rx_frames);
@@ -3553,12 +3552,9 @@ static void send_raw_stats(rtsp_conn_info *conn, int ab_mutex_held) {
 }
 #endif
 
-// Raw statistics sessions.
-// A session is a stretch of playback with one source format and one output format, so that the
-// counters, which are in frames, never mix two rates. It has a random identifier, sent in each
-// 'stat' message and in the 'sesr' and 'seso' descriptions, so a receiver can match them.
-// A new session starts when the player starts, and whenever the format of the audio being
-// played changes, e.g. when an AirPlay 2 buffered stream switches from ALAC to AAC.
+// Raw statistics sessions. A session has one source and one output format, so its frame counters
+// never mix two rates. Its random identifier is sent in 'stat', 'sesr' and 'seso'. A session
+// starts with the player and whenever the format of the audio being played changes.
 
 #ifdef CONFIG_METADATA
 static const char *raw_stats_stream_type(rtsp_conn_info *conn) {
@@ -3595,7 +3591,7 @@ static void raw_stats_start_session(rtsp_conn_info *conn, int ab_mutex_held) {
   conn->raw_stats_described = 0;
 }
 
-// Ends a session: sends what was counted since the last message, so nothing is lost.
+// Ends a session: sends a final message with what was counted since the last one.
 static void raw_stats_end_session(rtsp_conn_info *conn, int ab_mutex_held) {
 #ifdef CONFIG_METADATA
   if ((config.stats_interval > 0.0) && (conn->raw_stats.session_valid) &&
@@ -3609,8 +3605,8 @@ static void raw_stats_end_session(rtsp_conn_info *conn, int ab_mutex_held) {
 #endif
 }
 
-// Called when the output is set up for audio of the given encoding. Sends the session's
-// descriptions, starting a new session first if the format has changed during this one.
+// Called when the output is set up for the given encoding. Starts a new session if the format
+// changed, then sends 'sesr' and 'seso'.
 static void raw_stats_output_configured(rtsp_conn_info *conn, ssrc_t ssrc, int ab_mutex_held) {
   if (conn->raw_stats_described) {
     if ((conn->raw_stats_ssrc == ssrc) &&
@@ -3641,8 +3637,7 @@ static void raw_stats_output_configured(rtsp_conn_info *conn, ssrc_t ssrc, int a
 #endif
 }
 
-// Sends the AirPlay 2 clock status as 'ssnc/clks' when it changes during playback, and an empty
-// 'clks' when playback ends, as it means nothing then.
+// Sends the AirPlay 2 clock status as 'ssnc/clks' when it changes, and empty when playback ends.
 static void raw_stats_clock_status(rtsp_conn_info *conn, int playback_ending) {
 #if defined(CONFIG_METADATA) && defined(CONFIG_AIRPLAY_2)
   if (conn->airplay_type != ap_2)

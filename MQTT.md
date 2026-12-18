@@ -50,22 +50,24 @@ mqtt =
 	publish_cover = "yes"; // Whether to publish the cover over MQTT in binary form. This may lead to a bit of load on the broker.
 //	publish_retain = "no"; // Whether to set the retain flag on published MQTT messages. When enabled, the broker stores the last message for each topic so new subscribers receive the most recent value immediately.
 //	enable_remote = "no"; // Whether to remote control via MQTT. RC is available under `topic`/remote.
-//	publish_status = "no"; // Whether to publish the status and instance at `topic`/status and `topic`/instance. See below.
-//	keepalive = 60; // Seconds between MQTT keepalives. The broker notices a silent failure within 1.5 times this.
+//	publish_status = "no"; // Whether to publish `topic`/status and `topic`/instance. See below.
+//	keepalive = 60; // Seconds, 5 to 3600. The broker publishes `lost` within 1.5 times this after a power or network failure.
 };
 ```
 **Important:** Either `publish_raw`, `publish_parsed`, or `publish_cover` need to be set in the MQTT configuration. Otherwise, no messages will be published.
 
 ## Status, Instance and Statistics
 
-Shairport Sync can publish whether it is running, which process is running, and raw statistics on its playback, for a program that monitors it:
+For remote monitoring:
 
-* With `publish_status = "yes";` in the `mqtt` section: a retained `online`, `offline` or `lost` at `topic`/status, and a retained JSON description of the process at `topic`/instance. `lost` is registered as the MQTT "last will", so the broker publishes it whenever Shairport Sync ends without being asked to stop -- a crash, a fatal error, a kill, a power or network failure. `offline` means it was asked to stop, by `SIGTERM` or `SIGINT`.
-* With `stats_interval = 1.0;` (or any interval from 0.5 to 60 seconds) in the `metadata` section: a JSON snapshot of cumulative counters and instantaneous values at `topic`/stats (with `publish_parsed`) every interval while audio is being output. It is also sent as `ssnc/stat` metadata. No rates or averages are sent: a monitor computes them from the differences between snapshots. The statistics written to the log are not affected.
-* With `publish_parsed`: the formats of each play session at `topic`/session_source and `topic`/session_output, the AirPlay 2 clock status at `topic`/clock_status and the output device state at `topic`/device_state, as plain text, published when they change and again on every connection to the broker. Each snapshot at `topic`/stats carries the identifier of its session, which matches it with the session's formats.
-* `keepalive = 60;` in the `mqtt` section sets how quickly the broker notices a silent failure, such as a power cut: within 1.5 times the keepalive.
+| Setting | Publishes |
+|---|---|
+| `mqtt.publish_status = "yes"` | `topic`/status: `online`, `offline` (stopped by `SIGTERM` or `SIGINT`) or `lost` (MQTT last will: crash, kill, power or network failure). `topic`/instance: process identity as JSON. Both retained. |
+| `metadata.stats_interval = 1.0` (0.5 to 60) | `topic`/stats: JSON counters and gauges every interval of audio output, also sent as `ssnc/stat`. Needs `publish_parsed`. The log is unchanged. |
+| `mqtt.publish_parsed = "yes"` | `topic`/session_source, `topic`/session_output, `topic`/clock_status, `topic`/device_state: plain text, on change and on every connect. |
+| `mqtt.keepalive = 60` | The broker publishes `lost` within 1.5 × this after a power or network failure. |
 
-The topics, the data model, and the rules for decoding the status and deriving the statistics are in [MQTT-RECEIVER.md](MQTT-RECEIVER.md).
+Topics, data model and receiver rules: [MQTT-RECEIVER.md](MQTT-RECEIVER.md).
 
 ## Overall Active States
 
@@ -126,10 +128,10 @@ Here are the 'ssnc' codes defined so far:
  * `prsm` -- play stream resume. No arguments
  * `prgr` -- progress -- this is metadata from AirPlay consisting of RTP timestamps for the start of the current play sequence, the current play point and the end of the play sequence.
  * `stat` -- raw playback statistics, JSON. See [MQTT-RECEIVER.md](MQTT-RECEIVER.md).
- * `sesr` -- the source format of a play session, e.g. "9f1c2a7be04d5531/Classic/ALAC/44100/S16_LE/2". See [MQTT-RECEIVER.md](MQTT-RECEIVER.md).
- * `seso` -- the output format of a play session, e.g. "9f1c2a7be04d5531/44100/S32_LE/2". See [MQTT-RECEIVER.md](MQTT-RECEIVER.md).
- * `clks` -- the AirPlay 2 clock status, e.g. "ok", while an AirPlay 2 session is playing; empty when it stops.
- * `dvst` -- the output device state: "playing", "connected", "disconnected" or "busy". ALSA only.
+ * `sesr` -- session source format, e.g. "9f1c2a7be04d5531/Classic/ALAC/44100/S16_LE/2". See [MQTT-RECEIVER.md](MQTT-RECEIVER.md).
+ * `seso` -- session output format, e.g. "9f1c2a7be04d5531/44100/S32_LE/2". See [MQTT-RECEIVER.md](MQTT-RECEIVER.md).
+ * `clks` -- AirPlay 2 clock status, e.g. "ok", while an AirPlay 2 session plays. Empty when it stops.
+ * `dvst` -- output device state: "playing", "connected", "disconnected" or "busy". ALSA only.
  * `pvol` -- play volume. The volume is sent as a string -- "airplay_volume,volume,lowest_volume,highest_volume", where "volume", "lowest_volume" and "highest_volume" are given in dB. The "airplay_volume" is what's sent by the source (e.g. iTunes) to the player, and is from 0.00 down to -30.00, with -144.00 meaning "mute". This is linear on the volume control slider of iTunes or iOS AirPlay. If the volume setting is being ignored by Shairport Sync itself, the volume, lowest_volume and highest_volume values are zero.
  * `snam` -- a device e.g. "Joe's iPhone" has started a play session. Specifically, it's the "X-Apple-Client-Name" string for AP1, or direct from the configuration Plist for AP2.
  * `snua` -- a "user agent" e.g. "iTunes/12..." has started a play session. Specifically, it's the "User-Agent" string.
@@ -151,10 +153,10 @@ The MQTT service can parse the above raw messages into a subset of human-readabl
 * `dacp_id` -- DACP ID
 * `format` -- ??
 * `genre` -- text of genre
-* `stats` -- raw playback statistics, JSON -- see [MQTT-RECEIVER.md](MQTT-RECEIVER.md)
-* `session_source`, `session_output` -- the source and output formats of a play session -- see [MQTT-RECEIVER.md](MQTT-RECEIVER.md)
-* `clock_status` -- the AirPlay 2 clock status -- see [MQTT-RECEIVER.md](MQTT-RECEIVER.md)
-* `device_state` -- the output device state -- see [MQTT-RECEIVER.md](MQTT-RECEIVER.md)
+* `stats` -- raw playback statistics, JSON, see [MQTT-RECEIVER.md](MQTT-RECEIVER.md)
+* `session_source`, `session_output` -- session source and output formats, see [MQTT-RECEIVER.md](MQTT-RECEIVER.md)
+* `clock_status` -- AirPlay 2 clock status, see [MQTT-RECEIVER.md](MQTT-RECEIVER.md)
+* `device_state` -- output device state, see [MQTT-RECEIVER.md](MQTT-RECEIVER.md)
 * `server_ip` -- IP address of Shairport Sync that the client is connected to
 * `songalbum` --
 * `title` -- text of song title
