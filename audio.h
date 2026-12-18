@@ -34,6 +34,12 @@ typedef struct {
   volume_range_t *volume_range;
 } output_parameters_t;
 
+// for the raw statistics
+typedef struct {
+  const char *device_state; // a static string, e.g. "playing"; NULL if unknown
+  uint64_t output_breaks;   // underruns and output errors since the program started
+} output_raw_stats_t;
+
 // backend interface
 typedef struct {
   // may be NULL if no implemented
@@ -96,6 +102,10 @@ typedef struct {
   // may be NULL, in which case software muting is used.
   // also, will return a 1 if it is actually using the mute facility, 0 otherwise
   int (*mute)(int do_mute);
+
+  // may be NULL. Reports the state of the output device and a count of output faults, without
+  // disturbing anything else. Must not block for long.
+  void (*raw_stats)(output_raw_stats_t *stats);
 
 } audio_output;
 

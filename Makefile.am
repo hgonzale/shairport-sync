@@ -18,14 +18,15 @@ lib_mpris_interface_a_CFLAGS = -pthread
 
 bin_PROGRAMS = shairport-sync
 
-# check_PROGRAMS = tests/test_audio_bitrate tests/test_metadata_queue tests/test_sync_stats
+# check_PROGRAMS = tests/test_audio_bitrate tests/test_metadata_queue tests/test_raw_stats
 # TESTS = $(check_PROGRAMS)
 # tests_test_audio_bitrate_SOURCES = tests/test_audio_bitrate.c audio_bitrate.h
 # tests_test_audio_bitrate_CPPFLAGS = $(AM_CPPFLAGS) -I$(top_srcdir)
 # tests_test_metadata_queue_SOURCES = tests/test_metadata_queue.c
 # tests_test_metadata_queue_CPPFLAGS = $(AM_CPPFLAGS) -I$(top_srcdir)
 # tests_test_metadata_queue_LDFLAGS = -pthread
-# tests_test_sync_stats_SOURCES = tests/test_sync_stats.c metadata/sync_stats.c
+# tests_test_raw_stats_SOURCES = tests/test_raw_stats.c metadata/raw_stats.c
+# tests_test_raw_stats_LDFLAGS = -pthread
 
 # BUILT_SOURCES get built before anything else (?)
 
@@ -156,7 +157,7 @@ shairport_sync_SOURCES += mdns/mdns_dns_sd.c
 endif
 
 if USE_METADATA
-shairport_sync_SOURCES += metadata/pc_queue.c metadata/core.c metadata/audio_bitrate.c metadata/sync_stats.c mdns/mdns_metadata.c
+shairport_sync_SOURCES += metadata/pc_queue.c metadata/core.c metadata/audio_bitrate.c metadata/raw_stats.c mdns/mdns_metadata.c
 endif
 
 if USE_METADATA_PIPE

@@ -98,6 +98,7 @@ static void flush(void);
 static int delay(long *the_delay);
 static int stats(uint64_t *raw_measurement_time, uint64_t *corrected_measurement_time,
                  uint64_t *the_delay, uint64_t *frames_sent_to_dac);
+static void raw_stats(output_raw_stats_t *stats);
 
 static void *alsa_buffer_monitor_thread_code(void *arg);
 
@@ -127,7 +128,8 @@ audio_output audio_alsa = {.name = "alsa",
                                             // to, do hardware mute
                            .volume =
                                NULL, // a function will be provided if it can do hardware volume
-                           .parameters = &parameters};
+                           .parameters = &parameters,
+                           .raw_stats = &raw_stats};
 static int do_open();
 static int do_close();
 
@@ -551,6 +553,10 @@ uint64_t frames_sent_for_playing;
 // Note that it will be set when the device is opened, as any previous figures for
 // frames_sent_for_playing (which Shairport Sync might hold) would be invalid.
 int frames_sent_break_occurred;
+
+// Underruns and write errors since the program started, for the raw statistics. Unlike
+// frames_sent_break_occurred, opening and flushing the device don't count. Under alsa_mutex.
+static uint64_t output_break_count = 0;
 
 // if a device name ends in ",DEV=0", drop it. Then if it also begins with "CARD=", drop that too.
 static void simplify_and_printf_device_name(char *device_name) {
@@ -1887,6 +1893,31 @@ static int precision_delay_and_status(snd_pcm_state_t *state, snd_pcm_sframes_t 
   return ret;
 }
 
+static void raw_stats(output_raw_stats_t *stats) {
+  int oldState;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &oldState); // make this un-cancellable
+  pthread_mutex_lock_and_cleanup_push(&alsa_mutex);
+  switch (alsa_backend_state) {
+  case abm_playing:
+    stats->device_state = "playing";
+    break;
+  case abm_connected:
+    stats->device_state = "connected";
+    break;
+  case abm_disconnected:
+    // closed, either because it isn't needed or because it couldn't be opened
+    stats->device_state = alsa_handle_status == -EBUSY ? "busy" : "disconnected";
+    break;
+  default:
+    stats->device_state = NULL;
+    break;
+  }
+  stats->output_breaks = output_break_count;
+  pthread_mutex_unlock(&alsa_mutex);
+  pthread_cleanup_pop(0);
+  pthread_setcancelstate(oldState, NULL);
+}
+
 static int delay(long *the_delay) {
   // returns 0 if the device is in a valid state -- SND_PCM_STATE_RUNNING or
   // SND_PCM_STATE_PREPARED
@@ -1998,6 +2029,7 @@ static int do_play(void *buf, int samples) {
         stall_monitor_new_frame_count += samples;
       } else {
         frames_sent_break_occurred = 1; // note than an output error has occurred
+        output_break_count++;
         if (ret == -EPIPE) {            /* underrun */
 
           // It could be that the DAC was in the SND_PCM_STATE_XRUN state before

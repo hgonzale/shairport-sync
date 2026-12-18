@@ -258,6 +258,7 @@ void *rtp_buffered_audio_processor(void *arg) {
       if ((conn->ap2_audio_buffer_minimum_size < 0) ||
           (bytes_remaining_in_buffer < (size_t)conn->ap2_audio_buffer_minimum_size))
         conn->ap2_audio_buffer_minimum_size = bytes_remaining_in_buffer;
+      conn->raw_stats.ap2_buffer_bytes = bytes_remaining_in_buffer; // for the raw statistics
       if (data_len >= 2) {
         data_len = data_len - 2;
         if ((nread > 0) && (data_len < buffer_packet_size)) {
