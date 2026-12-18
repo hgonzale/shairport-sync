@@ -78,8 +78,11 @@
 //              frames/sample rate, for AAC and ALAC. A reset is "0/0/0".
 //    'arst' -- audio receiver statistics: missing blocks/too-late blocks/resend
 //              requests, as cumulative receiver-session totals.
-//    'stat' -- raw playback statistics, JSON: counters and instantaneous values, sent every
-//              metadata.stats_interval seconds of audio output. See MQTT-RECEIVER.md.
+//    'stat' -- raw playback statistics, JSON. See MQTT-RECEIVER.md.
+//    'sesr' -- session source format, e.g. "9f1c2a7be04d5531/Classic/ALAC/44100/S16_LE/2".
+//    'seso' -- session output format, e.g. "9f1c2a7be04d5531/44100/S32_LE/2".
+//    'clks' -- AirPlay 2 clock status while an AirPlay 2 session plays, empty when it stops.
+//    'dvst' -- output device state: "playing", "connected", "disconnected" or "busy".
 //    'PICT' -- the payload is a picture, either a JPEG or a PNG. Check the
 //    first few bytes to see
 //    which.
@@ -320,9 +323,8 @@ int send_ssnc_metadata(const uint32_t code, const char *data, const uint32_t len
   return send_metadata('ssnc', code, data, length, NULL, block);
 }
 
-// The output device's state, sent as 'ssnc/dvst' when it changes. Backends call this whenever
-// the state may have changed; before the metadata system is running, nothing is sent, and the
-// state is sent once it is (see main()).
+// Sends the output device state as 'ssnc/dvst' if it changed. Backends call this whenever it may
+// have. Ignored until metadata is running; main() then sends the current state.
 static pthread_mutex_t device_state_mutex = PTHREAD_MUTEX_INITIALIZER;
 static const char *device_state_sent = NULL;
 

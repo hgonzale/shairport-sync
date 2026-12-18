@@ -1,18 +1,15 @@
 #pragma once
 
-// Raw playback statistics: cumulative counters and instantaneous gauges, sent as JSON in
-// 'ssnc/stat' metadata and published by MQTT at <topic>/stats.
-// Descriptions that don't change during a session are sent separately: see 'sesr' and 'seso'. No ratios are computed here:
-// a receiver derives rates and averages from the differences between two messages.
-// The data model and the rules for using it are in MQTT-RECEIVER.md.
+// Raw playback statistics: counters and gauges as JSON, sent as 'ssnc/stat' and published by MQTT
+// at <topic>/stats. No ratios: the receiver derives them. Session formats are sent separately as
+// 'sesr' and 'seso'. Data model: MQTT-RECEIVER.md.
 
 #include <stddef.h>
 #include <stdint.h>
 
 #define RAW_STATS_VERSION 1
 
-// Every number in a message is an integer in the range a JSON number (an IEEE double) holds
-// exactly: |n| <= 2^53 - 1.
+// Numbers are integers with |n| <= 2^53 - 1, which an IEEE double holds exactly.
 #define RAW_STATS_MAX_INTEGER ((int64_t)((UINT64_C(1) << 53) - 1))
 
 // Marks a field that is not available; it is sent as null.
@@ -57,8 +54,8 @@ typedef struct {
 // Sets every number to RAW_STATS_NULL and every string to NULL.
 void raw_stats_clear(raw_stats_t *s);
 
-// An unsigned counter, wrapped to stay within RAW_STATS_MAX_INTEGER. A receiver sees a wrap as
-// a decrease, i.e. as a reset.
+// An unsigned counter, wrapped to stay within RAW_STATS_MAX_INTEGER. Receivers treat a wrap as a
+// reset.
 int64_t raw_stats_counter(uint64_t value);
 
 // A signed value, kept within +/- RAW_STATS_MAX_INTEGER.

@@ -561,7 +561,7 @@ int frames_sent_break_occurred;
 // frames_sent_break_occurred, opening and flushing the device don't count. Under alsa_mutex.
 static uint64_t output_break_count = 0;
 
-// the output device's state, for the raw statistics and 'ssnc/dvst'
+// the output device state, for the raw statistics and 'ssnc/dvst'
 static const char *device_state_name(void) {
   switch (alsa_backend_state) {
   case abm_playing:

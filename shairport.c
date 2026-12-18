@@ -3782,7 +3782,7 @@ int main(int argc, char **argv) {
 
 #ifdef CONFIG_METADATA
   send_ssnc_metadata('svna', config.service_name, strlen(config.service_name), 1);
-  // the output device's state so far -- changes are sent by the backend from now on
+  // the output device state so far; the backend sends changes from now on
   if (config.output->raw_stats) {
     output_raw_stats_t output_state = {NULL, 0};
     config.output->raw_stats(&output_state);
