@@ -75,8 +75,9 @@ Shairport Sync publishes `offline` and disconnects only when asked to stop by a 
 |---|---|
 | Crash, fatal error, kill | Immediately: the operating system closes the connection. |
 | Power or network failure | Within 1.5 × `keepalive` of the last message from Shairport Sync: 90 s with the default of 60. With `keepalive = 5`, a cut connection showed `lost` after about 3.5 s. |
+| Broker restart | Mosquitto publishes the wills of all clients when it shuts down, so `lost` appears, then `online` when Shairport Sync reconnects. |
 
-After a network failure, Shairport Sync reconnects and publishes `online` with the same instance.
+After a network failure or a broker restart, Shairport Sync reconnects and publishes `online` with the same instance.
 
 ### 3.3 Limits
 
@@ -202,7 +203,7 @@ The range fits an IEEE double exactly, so no JSON parser loses precision.
 |---|---|---|---|
 | `rx_frames` | uint | counter | Frames received and decoded, in source frames. |
 | `rx_bytes` | uint | counter | Audio bytes received, compressed and encrypted. Classic and Realtime: every packet that arrives, including late and resent ones. Buffered: counted as blocks leave the TCP buffer. |
-| `missing_packets` | uint | counter | Packets absent when needed, replaced by silence. Each is an audible dropout. Packets recovered by a resend are not counted. |
+| `missing_packets` | uint | counter | Packets absent when needed, replaced by silence. Each is an audible dropout. Packets recovered by a resend are not counted. An outage longer than the buffer shows as `resyncs` and `output_breaks` instead. |
 | `late_packets` | uint | counter | Packets out of order but in time. Harmless. |
 | `too_late_packets` | uint | counter | Packets that arrived after their slot, discarded. Also counted in `missing_packets` unless a resend arrived first. |
 | `resend_requests` | uint | counter | Packets requested again. |
@@ -224,7 +225,7 @@ Input counters advance as audio arrives, while sessions follow the output. When 
 | `frames_deleted` | uint | counter | Frames removed to correct late playback. |
 | `resyncs` | uint | counter | Resyncs requested because playback was too far ahead to correct gradually. Audible. |
 | `late_frame_drops` | uint | counter | Blocks dropped because playback was too far behind to correct gradually. Audible. |
-| `silence_frames` | uint | counter | Silence inserted for missing packets and source timestamp gaps. Included in `frames_sent`. |
+| `silence_frames` | uint | counter | Silence inserted for missing packets, source timestamp gaps, and to align the first frame of play, also after a resync. Included in `frames_sent`. |
 | `sync_error_frames` | int | gauge | Latest sync error, output frames. |
 
 #### `output`
@@ -260,7 +261,6 @@ With `d(x) = B.x - A.x`, the log's figures over the window are:
 | Net sync PPM | `(d(frames_inserted) - d(frames_deleted)) / d(frames_sent) * 1e6` |
 | All sync PPM | `(d(frames_inserted) + d(frames_deleted)) / d(frames_sent) * 1e6` |
 | Average sync window, ms | `d(sync_window_sum_us) / d(sync_samples) / 1000` |
-| Received FPS | `d(rx_frames) / d(t_us) * 1e6`, compare with `source_rate` |
 | Output FPS, raw | `d(dac_frames) / d(dac_raw_us) * 1e6`, compare with `output_rate` |
 | Output FPS, corrected | `d(dac_frames) / d(dac_corrected_us) * 1e6` |
 | Missing, late, too late, resend requests | `d()` of each counter |
@@ -270,6 +270,7 @@ Other figures:
 
 | Figure | Formula |
 |---|---|
+| Received FPS | `d(rx_frames) / d(t_us) * 1e6`, compare with `source_rate`. Frames actually received, so it drops with loss. The log's Received FPS uses RTP timestamps since session start and doesn't; the two agree without loss. |
 | Input bitrate, bit/s | `d(rx_bytes) * 8 / d(t_us) * 1e6` |
 | Silence fraction | `d(silence_frames) / d(frames_sent)` |
 | Audible faults | `d()` of `missing_packets`, `resyncs`, `late_frame_drops`, `output_breaks` |
@@ -307,7 +308,7 @@ Audio is clean over a window when: state is PLAYING, `clock_status` is `ok` (Air
 |---|---|
 | New `instance`, last `status` seen was `offline` | Stopped and restarted. |
 | New `instance`, any other case | Crash. This holds even if a fast restart overwrote the retained `lost` before the receiver saw it. |
-| Same `instance`, `lost` then `online` | Lost connection, no restart. |
+| Same `instance`, `lost` then `online` | Lost connection or broker restart. Shairport Sync did not restart. |
 
 ### 5.4 Subscribing
 
