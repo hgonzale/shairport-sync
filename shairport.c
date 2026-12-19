@@ -1226,6 +1226,14 @@ int parse_options(int argc, char **argv) {
       if (config_lookup_float(config.cfg, "metadata.bitrate_stats_interval", &dvalue)) {
         config.bitrate_stats_interval = dvalue;
       }
+
+      if (config_lookup_float(config.cfg, "metadata.stats_interval", &dvalue)) {
+        if ((dvalue != 0.0) && ((dvalue < 0.5) || (dvalue > 60.0)))
+          die("Invalid metadata stats_interval \"%f\". It should be 0.0 (off) or between 0.5 and "
+              "60.0 seconds",
+              dvalue);
+        config.stats_interval = dvalue;
+      }
             
 
       if (config_lookup_non_empty_string(config.cfg, "metadata.socket_address", &str)) {
@@ -1540,6 +1548,15 @@ int parse_options(int argc, char **argv) {
       config_set_lookup_bool(config.cfg, "mqtt.publish_parsed", &config.mqtt_publish_parsed);
       config_set_lookup_bool(config.cfg, "mqtt.publish_cover", &config.mqtt_publish_cover);
       config_set_lookup_bool(config.cfg, "mqtt.publish_retain", &config.mqtt_publish_retain);
+      config_set_lookup_bool(config.cfg, "mqtt.publish_status", &config.mqtt_publish_status);
+      config.mqtt_keepalive = 60;
+      if (config_lookup_int(config.cfg, "mqtt.keepalive", &value)) {
+        if ((value < 5) || (value > 3600))
+          die("Invalid mqtt keepalive \"%d\". It should be between 5 and 3600 seconds, default is "
+              "60",
+              value);
+        config.mqtt_keepalive = value;
+      }
       if (config.mqtt_publish_cover && !config.get_coverart) {
         die("You need to have metadata.include_cover_art enabled in order to use "
             "mqtt.publish_cover");
@@ -1674,6 +1691,14 @@ int parse_options(int argc, char **argv) {
     config_set_lookup_bool(config.cfg, "mqtt.publish_parsed", &config.mqtt_publish_parsed);
     config_set_lookup_bool(config.cfg, "mqtt.publish_cover", &config.mqtt_publish_cover);
     config_set_lookup_bool(config.cfg, "mqtt.publish_retain", &config.mqtt_publish_retain);
+    config_set_lookup_bool(config.cfg, "mqtt.publish_status", &config.mqtt_publish_status);
+    config.mqtt_keepalive = 60;
+    if (config_lookup_int(config.cfg, "mqtt.keepalive", &value)) {
+      if ((value < 5) || (value > 3600))
+        die("Invalid mqtt keepalive \"%d\". It should be between 5 and 3600 seconds, default is 60",
+            value);
+      config.mqtt_keepalive = value;
+    }
     if (config.mqtt_publish_cover && !config.get_coverart) {
       die("You need to have metadata.include_cover_art enabled in order to use mqtt.publish_cover");
     }
@@ -2464,12 +2489,12 @@ void handle_sigchld(__attribute__((unused)) int sig) {
 // for clean exits
 void intHandler(__attribute__((unused)) int k) {
   debug(2, "exit on SIGINT");
-  exit_request(EXIT_SUCCESS);
+  exit_request_by_signal(EXIT_SUCCESS);
 }
 
 void termHandler(__attribute__((unused)) int k) {
   debug(2, "exit on SIGTERM");
-  exit_request(EXIT_SUCCESS);
+  exit_request_by_signal(EXIT_SUCCESS);
 }
 
 void _display_config(const char *filename, const int linenumber, __attribute__((unused)) int argc,
@@ -3577,6 +3602,9 @@ int main(int argc, char **argv) {
           config.mqtt_publish_cover ? "" : " not");
     debug(option_print_level, "mqtt will%s set retain flag.",
           config.mqtt_publish_retain ? "" : " not");
+    debug(option_print_level, "mqtt will%s publish status and instance.",
+          config.mqtt_publish_status ? "" : " not");
+    debug(option_print_level, "mqtt keepalive is %d seconds.", config.mqtt_keepalive);
     debug(option_print_level, "mqtt remote control is %sabled.",
           config.mqtt_enable_remote ? "en" : "dis");
     debug(option_print_level, "mqtt autodiscovery is %sabled.",
@@ -3754,6 +3782,12 @@ int main(int argc, char **argv) {
 
 #ifdef CONFIG_METADATA
   send_ssnc_metadata('svna', config.service_name, strlen(config.service_name), 1);
+  // the output device state so far; the backend sends changes from now on
+  if (config.output->raw_stats) {
+    output_raw_stats_t output_state = {NULL, 0};
+    config.output->raw_stats(&output_state);
+    send_device_state(output_state.device_state);
+  }
 #endif
 
 #ifdef CONFIG_CONVOLUTION

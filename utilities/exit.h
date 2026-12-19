@@ -28,3 +28,10 @@ SOFTWARE.
 void exit_init();
 void exit_request(const int exit_status); // call this to ask for the program to be exited.
 // pass in EXIT_SUCCESS or EXIT_FAILURE.
+
+// Call this instead from a handler for a signal that asks the program to stop, such as SIGTERM.
+// It is async-signal-safe.
+void exit_request_by_signal(const int exit_status);
+// Non-zero only if the exit was asked for by exit_request_by_signal(), i.e. by an operator or
+// service manager, rather than by an error inside the program.
+int exit_was_requested_by_signal(void);

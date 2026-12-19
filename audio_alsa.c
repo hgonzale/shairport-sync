@@ -39,6 +39,9 @@
 #include "activity_monitor.h"
 #include "audio.h"
 #include "common.h"
+#ifdef CONFIG_METADATA
+#include "metadata/core.h"
+#endif
 #include "utilities/string_utilities.h"
 
 enum alsa_backend_mode {
@@ -98,6 +101,7 @@ static void flush(void);
 static int delay(long *the_delay);
 static int stats(uint64_t *raw_measurement_time, uint64_t *corrected_measurement_time,
                  uint64_t *the_delay, uint64_t *frames_sent_to_dac);
+static void raw_stats(output_raw_stats_t *stats);
 
 static void *alsa_buffer_monitor_thread_code(void *arg);
 
@@ -127,7 +131,8 @@ audio_output audio_alsa = {.name = "alsa",
                                             // to, do hardware mute
                            .volume =
                                NULL, // a function will be provided if it can do hardware volume
-                           .parameters = &parameters};
+                           .parameters = &parameters,
+                           .raw_stats = &raw_stats};
 static int do_open();
 static int do_close();
 
@@ -551,6 +556,32 @@ uint64_t frames_sent_for_playing;
 // Note that it will be set when the device is opened, as any previous figures for
 // frames_sent_for_playing (which Shairport Sync might hold) would be invalid.
 int frames_sent_break_occurred;
+
+// Underruns and write errors since the program started, for the raw statistics. Unlike
+// frames_sent_break_occurred, opening and flushing the device don't count. Under alsa_mutex.
+static uint64_t output_break_count = 0;
+
+// the output device state, for the raw statistics and 'ssnc/dvst'
+static const char *device_state_name(void) {
+  switch (alsa_backend_state) {
+  case abm_playing:
+    return "playing";
+  case abm_connected:
+    return "connected";
+  case abm_disconnected:
+    // closed, either because it isn't needed or because it couldn't be opened
+    return alsa_handle_status == -EBUSY ? "busy" : "disconnected";
+  default:
+    return NULL;
+  }
+}
+
+// call wherever the state may have changed
+static void announce_device_state(void) {
+#ifdef CONFIG_METADATA
+  send_device_state(device_state_name());
+#endif
+}
 
 // if a device name ends in ",DEV=0", drop it. Then if it also begins with "CARD=", drop that too.
 static void simplify_and_printf_device_name(char *device_name) {
@@ -1887,6 +1918,17 @@ static int precision_delay_and_status(snd_pcm_state_t *state, snd_pcm_sframes_t 
   return ret;
 }
 
+static void raw_stats(output_raw_stats_t *stats) {
+  int oldState;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &oldState); // make this un-cancellable
+  pthread_mutex_lock_and_cleanup_push(&alsa_mutex);
+  stats->device_state = device_state_name();
+  stats->output_breaks = output_break_count;
+  pthread_mutex_unlock(&alsa_mutex);
+  pthread_cleanup_pop(0);
+  pthread_setcancelstate(oldState, NULL);
+}
+
 static int delay(long *the_delay) {
   // returns 0 if the device is in a valid state -- SND_PCM_STATE_RUNNING or
   // SND_PCM_STATE_PREPARED
@@ -1998,6 +2040,7 @@ static int do_play(void *buf, int samples) {
         stall_monitor_new_frame_count += samples;
       } else {
         frames_sent_break_occurred = 1; // note than an output error has occurred
+        output_break_count++;
         if (ret == -EPIPE) {            /* underrun */
 
           // It could be that the DAC was in the SND_PCM_STATE_XRUN state before
@@ -2072,6 +2115,7 @@ static int do_open() {
   } else {
     debug(1, "alsa: do_open() -- output device already open.");
   }
+  announce_device_state();
   return ret;
 }
 
@@ -2097,6 +2141,7 @@ static int do_close() {
   }
   debug(3, "alsa: do_close() -- alsa_backend_state => abm_disconnected.");
   alsa_backend_state = abm_disconnected;
+  announce_device_state();
   return derr;
 }
 
@@ -2117,6 +2162,7 @@ static int sub_flush() {
     if (alsa_backend_state != abm_connected)
       debug(2, "alsa: sub_flush() -- alsa_backend_state => abm_connected.");
     alsa_backend_state = abm_connected;
+    announce_device_state();
   } else {
     debug(1, "alsa: do_flush() -- output device already closed.");
   }
@@ -2146,6 +2192,7 @@ static int play(void *buf, int samples, __attribute__((unused)) int sample_type,
     if (alsa_backend_state != abm_playing) {
       debug(2, "alsa: play() -- alsa_backend_state => abm_playing");
       alsa_backend_state = abm_playing;
+      announce_device_state();
 
       // mute_requested_internally = 0; // stop requesting a mute for backend's own
       // reasons, which might have been a flush

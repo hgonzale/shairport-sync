@@ -19,6 +19,7 @@ Shairport SyNC itself).
 | `arst` | Audio receiver statistics. Payload is `"missing/too_late/retries"`, sent about once per second. |
 | `cdid` | Client advertised Device ID. |
 | `clip` | IP address of the client (audio sender). |
+| `clks` | AirPlay 2 clock status while an AirPlay 2 session plays, e.g. `"ok"`. Empty when it stops. See [MQTT-RECEIVER.md](MQTT-RECEIVER.md). |
 | `cmac` | Client advertised MAC address. |
 | `cmod` | Client advertised model (e.g., `"iPhone14,2"`). |
 | `conn` | AirPlay 2: IP of a client requesting access. |
@@ -26,6 +27,7 @@ Shairport SyNC itself).
 | `daid` | DACP-ID for source remote control. |
 | `dapo` | Port number of the source's remote control. |
 | `disc` | AirPlay 2: IP of a disconnected client. |
+| `dvst` | Output device state on change: `"playing"`, `"connected"`, `"disconnected"` or `"busy"`. ALSA only. |
 | `mdst` | A sequence of metadata is about to start. |
 | `mden` | A sequence of metadata has ended. |
 | `odsc` | Output format description string (e.g. `"44100/S16_LE/2"`), sent once per session. |
@@ -44,8 +46,11 @@ Shairport SyNC itself).
 | `prsm` | Resume. |
 | `pvol` | Play volume, as a string `"airplay_volume,volume,lowest_volume,highest_volume"` in dB. |
 | `sdsc` | Source format description string (e.g. `"ALAC/44100/S16_LE/2"`), sent when the decoding chain is set up. |
+| `sesr` | Session source format, e.g. `"9f1c2a7be04d5531/Classic/ALAC/44100/S16_LE/2"`. See [MQTT-RECEIVER.md](MQTT-RECEIVER.md). |
+| `seso` | Session output format, e.g. `"9f1c2a7be04d5531/44100/S32_LE/2"`. See [MQTT-RECEIVER.md](MQTT-RECEIVER.md). |
 | `snam` | The name of the AirPlay client (the `X-Apple-Client-Name` string). |
 | `snua` | The user agent of the AirPlay client. |
+| `stat` | Raw playback statistics as JSON, every `metadata.stats_interval` seconds of audio output. See [MQTT-RECEIVER.md](MQTT-RECEIVER.md). |
 | `stal` | Error: reception of a large piece of metadata (e.g., a picture) has stalled. |
 | `styp` | Stream type description (e.g. `"Classic"`, `"Realtime"`, `"Buffered"`). |
 | `svip` | The IP address used by the player for the play session. |
