@@ -175,13 +175,13 @@ static mqtt_description_t mqtt_descriptions[] = {{'sesr', "session_source", 0, "
                                                  {'clks', "clock_status", 0, ""},
                                                  {'dvst', "device_state", 0, ""}};
 
-static void publish_retained(struct mosquitto *mosq, const char *subtopic, const char *payload);
+static void publish_state(struct mosquitto *mosq, const char *subtopic, const char *payload);
 
-// Always retained, so a receiver that connects mid-session gets the current values. An empty value
-// is sent as a zero-length payload, bypassing empty_payload_substitute, which deletes it.
+// An empty value is sent as a zero-length payload, bypassing empty_payload_substitute, so that
+// with publish_retain it deletes the retained value.
 static void publish_description_locked(mqtt_description_t *d) {
   if (connected == 1)
-    publish_retained(global_mosq, d->topic, d->value);
+    publish_state(global_mosq, d->topic, d->value);
 }
 
 // keep a description, and publish it if connected; returns 1 if the code is a description
@@ -204,11 +204,12 @@ static int set_description(uint32_t code, const char *data, uint32_t length) {
   return 0;
 }
 
-// publish a retained message at <topic>/<subtopic> with QoS 1, whatever publish_retain says
-static void publish_retained(struct mosquitto *mosq, const char *subtopic, const char *payload) {
+// publish <topic>/<subtopic> with QoS 1, retained if publish_retain is set
+static void publish_state(struct mosquitto *mosq, const char *subtopic, const char *payload) {
   char fulltopic[strlen(config.mqtt_topic) + strlen(subtopic) + 2];
   snprintf(fulltopic, sizeof(fulltopic), "%s/%s", config.mqtt_topic, subtopic);
-  if (mosquitto_publish(mosq, NULL, fulltopic, strlen(payload), payload, 1, true) !=
+  if (mosquitto_publish(mosq, NULL, fulltopic, strlen(payload), payload, 1,
+                        config.mqtt_publish_retain) !=
       MOSQ_ERR_SUCCESS)
     debug(1, "[MQTT]: could not publish \"%s\" to %s", payload, fulltopic);
 }
@@ -234,10 +235,9 @@ static void make_instance_payload(void) {
   free(version);
 }
 
-// always retained, like the descriptions
 static void publish_state_locked(const char *topic, int value) {
   if (config.mqtt_publish_parsed && (connected == 1))
-    publish_retained(global_mosq, topic, value ? "1" : "0");
+    mqtt_publish((char *)topic, value ? "1" : "0", 1);
 }
 
 // keep the state, and publish it if connected
@@ -262,8 +262,8 @@ void on_connect(struct mosquitto *mosq, __attribute__((unused)) void *userdata, 
   connected = 1;
   debug(2, "[MQTT]: connected");
 
-  publish_retained(mosq, "status", MQTT_STATUS_ONLINE);
-  publish_retained(mosq, "instance", instance_payload);
+  publish_state(mosq, "status", MQTT_STATUS_ONLINE);
+  publish_state(mosq, "instance", instance_payload);
   // restore 'active' and 'playing'; after a restart, this clears them
   pthread_mutex_lock(&mqtt_state_mutex);
   publish_state_locked("active", mqtt_state_active);
@@ -640,7 +640,7 @@ int initialise_mqtt() {
   char statustopic[strlen(config.mqtt_topic) + sizeof("/status")];
   snprintf(statustopic, sizeof(statustopic), "%s/status", config.mqtt_topic);
   if (mosquitto_will_set(global_mosq, statustopic, strlen(MQTT_STATUS_LOST), MQTT_STATUS_LOST, 1,
-                         true) != MOSQ_ERR_SUCCESS)
+                         config.mqtt_publish_retain) != MOSQ_ERR_SUCCESS)
     warn("[MQTT]: Could not set the last will on %s", statustopic);
 
   if (mosquitto_connect(global_mosq, config.mqtt_hostname, config.mqtt_port, keep_alive)) {
@@ -708,7 +708,7 @@ void metadata_mqtt_queue_stop() {
   // A clean disconnect discards the will, so publish "offline" ourselves first.
   if (global_mosq != NULL && connected != 0 &&
       exit_was_requested_by_signal()) {
-    publish_retained(global_mosq, "status", MQTT_STATUS_OFFLINE);
+    publish_state(global_mosq, "status", MQTT_STATUS_OFFLINE);
     int stalled = mosquitto_disconnect(global_mosq) != MOSQ_ERR_SUCCESS;
     // give the network thread up to a second to send both, so that exit can't hang
     for (int i = 0; stalled == 0 && connected != 0 && i < 100; i++)
