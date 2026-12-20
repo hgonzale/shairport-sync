@@ -561,7 +561,8 @@ int frames_sent_break_occurred;
 // frames_sent_break_occurred, opening and flushing the device don't count. Under alsa_mutex.
 static uint64_t output_break_count = 0;
 
-// the output device state, for the raw statistics and 'ssnc/dvst'
+#ifdef CONFIG_METADATA
+// the output device state, for 'ssnc/dvst'
 static const char *device_state_name(void) {
   switch (alsa_backend_state) {
   case abm_playing:
@@ -575,6 +576,7 @@ static const char *device_state_name(void) {
     return NULL;
   }
 }
+#endif
 
 // call wherever the state may have changed
 static void announce_device_state(void) {
@@ -1525,6 +1527,8 @@ static int init(int argc, char **argv) {
   stall_monitor_error_threshold =
       (uint64_t)(config.alsa_maximum_stall_time * 1000000000); // stall time max to nanoseconds;
 
+  announce_device_state(); // the initial state
+
   // so, now, if the option to keep the DAC running has been selected, start a
   // thread to monitor the
   // length of the queue
@@ -1922,7 +1926,6 @@ static void raw_stats(output_raw_stats_t *stats) {
   int oldState;
   pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &oldState); // make this un-cancellable
   pthread_mutex_lock_and_cleanup_push(&alsa_mutex);
-  stats->device_state = device_state_name();
   stats->output_breaks = output_break_count;
   pthread_mutex_unlock(&alsa_mutex);
   pthread_cleanup_pop(0);

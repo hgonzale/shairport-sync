@@ -38,7 +38,7 @@ noinst_LIBRARIES =
 # See below for the flags for the test client program
 
 shairport_sync_SOURCES = shairport.c common.c rtp.c \
-  player.c audio.c loudness.c activity_monitor.c \
+  player.c player_raw_stats.c audio.c loudness.c activity_monitor.c \
   rtsp.c \
   mdns/mdns.c mdns/mdns_record.c mdns/mdns_record_set.c mdns/mdns_registry.c mdns/mdns_services.c \
   utilities/debug.c \

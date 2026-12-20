@@ -44,16 +44,6 @@ int main(void) {
   const char *output = strstr(buffer, "\"output\":");
   assert(input < processing && processing < output);
 
-  /* Integers stay within what a JSON number (an IEEE double) holds exactly. */
-  assert(raw_stats_counter(0) == 0);
-  assert(raw_stats_counter((uint64_t)RAW_STATS_MAX_INTEGER) == RAW_STATS_MAX_INTEGER);
-  assert(raw_stats_counter((uint64_t)RAW_STATS_MAX_INTEGER + 1) == 0); /* a wrap, i.e. a reset */
-  assert(raw_stats_counter(UINT64_MAX) == RAW_STATS_MAX_INTEGER);
-  assert(raw_stats_signed(-7) == -7);
-  assert(raw_stats_signed(INT64_MAX) <= RAW_STATS_MAX_INTEGER);
-  assert(raw_stats_signed(INT64_MIN + 1) >= -RAW_STATS_MAX_INTEGER);
-  assert(raw_stats_signed(RAW_STATS_NULL) == RAW_STATS_NULL);
-
   /* Truncation is reported, never sent. */
   assert(raw_stats_format_json(buffer, (size_t)length, &s) == -1);
   assert(raw_stats_format_json(buffer, 1, &s) == -1);

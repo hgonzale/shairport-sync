@@ -9,9 +9,6 @@
 
 #define RAW_STATS_VERSION 1
 
-// Numbers are integers with |n| <= 2^53 - 1, which an IEEE double holds exactly.
-#define RAW_STATS_MAX_INTEGER ((int64_t)((UINT64_C(1) << 53) - 1))
-
 // Marks a field that is not available; it is sent as null.
 #define RAW_STATS_NULL INT64_MIN
 
@@ -53,13 +50,6 @@ typedef struct {
 
 // Sets every number to RAW_STATS_NULL and every string to NULL.
 void raw_stats_clear(raw_stats_t *s);
-
-// An unsigned counter, wrapped to stay within RAW_STATS_MAX_INTEGER. Receivers treat a wrap as a
-// reset.
-int64_t raw_stats_counter(uint64_t value);
-
-// A signed value, kept within +/- RAW_STATS_MAX_INTEGER.
-int64_t raw_stats_signed(int64_t value);
 
 // Writes s as a JSON object. Returns the length, or -1 if the buffer is too small.
 int raw_stats_format_json(char *buffer, size_t size, const raw_stats_t *s);

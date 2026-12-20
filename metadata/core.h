@@ -36,5 +36,6 @@ int send_metadata(const uint32_t type, const uint32_t code, const char *data, co
 int send_ssnc_metadata(const uint32_t code, const char *data, const uint32_t length,
                        const int block);
 
-// Sends the output device state, e.g. "playing", as 'ssnc/dvst' if it has changed.
+// Sends the output device state, e.g. "playing", as 'ssnc/dvst' if it has changed. NULL resends
+// a state reported before metadata started.
 void send_device_state(const char *state);

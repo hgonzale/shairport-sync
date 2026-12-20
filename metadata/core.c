@@ -190,6 +190,7 @@ void metadata_init(void) {
   metadata_mqtt_queue_init();
 #endif
   metadata_running = 1;
+  send_device_state(NULL); // a state reported before now
 }
 
 void metadata_stop(void) {
@@ -345,19 +346,21 @@ int send_ssnc_metadata(const uint32_t code, const char *data, const uint32_t len
 }
 
 // Sends the output device state as 'ssnc/dvst' if it changed. Backends call this whenever it may
-// have. Ignored until metadata is running; main() then sends the current state.
+// have. Before metadata is running, the state is kept, and metadata_init() sends it.
 static pthread_mutex_t device_state_mutex = PTHREAD_MUTEX_INITIALIZER;
+static const char *device_state_current = NULL; // the states are string constants
 static const char *device_state_sent = NULL;
 
 void send_device_state(const char *state) {
-  if ((metadata_running == 0) || (state == NULL))
-    return;
   int oldState;
   pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &oldState);
   pthread_mutex_lock(&device_state_mutex);
-  if ((device_state_sent == NULL) || (strcmp(device_state_sent, state) != 0)) {
-    send_ssnc_metadata('dvst', state, strlen(state), 0);
-    device_state_sent = state; // the states are string constants
+  if (state != NULL)
+    device_state_current = state;
+  if ((metadata_running != 0) && (device_state_current != NULL) &&
+      ((device_state_sent == NULL) || (strcmp(device_state_sent, device_state_current) != 0))) {
+    send_ssnc_metadata('dvst', device_state_current, strlen(device_state_current), 0);
+    device_state_sent = device_state_current;
   }
   pthread_mutex_unlock(&device_state_mutex);
   pthread_setcancelstate(oldState, NULL);
