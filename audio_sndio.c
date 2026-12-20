@@ -20,6 +20,9 @@
 
 #include "audio.h"
 #include "common.h"
+#ifdef CONFIG_METADATA
+#include "metadata/core.h"
+#endif
 #include <errno.h>
 #include <pthread.h>
 #include <sndio.h>
@@ -48,6 +51,13 @@ static int is_running;
 static int framesize;
 static size_t played;
 static size_t written;
+
+// the output device state, for 'ssnc/dvst'
+static void announce_device_state(void) {
+#ifdef CONFIG_METADATA
+  send_device_state(ohdl == NULL ? "disconnected" : is_running ? "playing" : "connected");
+#endif
+}
 uint64_t time_of_last_onmove_cb;
 int at_least_one_onmove_cb_seen;
 
@@ -288,6 +298,7 @@ static int configure(int32_t requested_encoded_format, char **channel_map) {
       if (sio_flush(ohdl) != 1)
         debug(1, "sndio: unable to flush");
       written = played = is_running = 0;
+      announce_device_state();
       time_of_last_onmove_cb = 0;
       at_least_one_onmove_cb_seen = 0;
     }
@@ -445,6 +456,7 @@ static int init(int argc, char **argv) {
   if (!ohdl)
     die("sndio: cannot open audio device");
   sio_onmove(ohdl, onmove_cb, NULL);
+  announce_device_state(); // the initial state
   // debug(1, "sndio: init done");
   return 0;
 }
@@ -458,6 +470,7 @@ static void deinit() {
     }
     sio_close(ohdl);
     ohdl = NULL;
+    announce_device_state();
   }
   pthread_cleanup_pop(1); // unlock the mutex
 }
@@ -473,6 +486,7 @@ static int play(void *buf, int frames, __attribute__((unused)) int sample_type,
         if (sio_start(ohdl) != 1)
           debug(1, "sndio: unable to start");
         is_running = 1;
+        announce_device_state();
         written = played = 0;
         time_of_last_onmove_cb = 0;
         at_least_one_onmove_cb_seen = 0;
@@ -494,6 +508,7 @@ static void stop() {
       if (sio_flush(ohdl) != 1)
         debug(1, "sndio: unable to stop");
       written = played = is_running = 0;
+      announce_device_state();
     } else {
       debug(2, "sndio: stop: not running.");
     }
@@ -551,6 +566,7 @@ static void flush() {
       if (sio_flush(ohdl) != 1)
         debug(1, "sndio: unable to flush");
       written = played = is_running = 0;
+      announce_device_state();
     } else {
       debug(2, "sndio: flush: not running.");
     }

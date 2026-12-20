@@ -30,6 +30,9 @@
 
 #include "audio.h"
 #include "common.h"
+#ifdef CONFIG_METADATA
+#include "metadata/core.h"
+#endif
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -89,6 +92,24 @@ static size_t audio_occupancy;
 static int enable_fill;
 static int stream_is_active;
 static int on_process_is_running = 0;
+
+// Underruns since the program started, for the raw statistics: the times on_process() had no
+// audio to send after playing had started, and the times the graph ran cycles without calling
+// on_process(), seen as a jump in pw_time.ticks. Under buffer_mutex.
+static uint64_t output_break_count = 0;
+static int output_break_in_progress = 0; // under buffer_mutex
+static uint64_t last_ticks;              // graph time at the last on_process() while playing
+static uint64_t expected_ticks;          // the length of that cycle, in ticks
+static int last_ticks_valid = 0;
+
+// the output device state, for 'ssnc/dvst'
+static void announce_device_state(const char *state) {
+#ifdef CONFIG_METADATA
+  send_device_state(state);
+#else
+  (void)state;
+#endif
+}
 
 struct data {
   struct pw_thread_loop *loop;
@@ -940,6 +961,20 @@ static void on_process(void *userdata) {
       pw_log_warn("out of buffers: %m");
       die("PipeWire failure -- out of buffers!");
     }
+    struct pw_time t;
+    if ((stream_is_active != 0) && (enable_fill == 0) &&
+        (pw_stream_get_time_n(local_data->stream, &t, sizeof(t)) == 0) && (t.rate.num != 0) &&
+        (local_data->rate != 0)) {
+      // a jump of half a cycle or more means cycles were missed
+      if ((last_ticks_valid != 0) && (t.ticks > last_ticks + expected_ticks + expected_ticks / 2))
+        output_break_count++;
+      last_ticks = t.ticks;
+      expected_ticks =
+          (uint64_t)b->requested * t.rate.denom / ((uint64_t)t.rate.num * local_data->rate);
+      last_ticks_valid = 1;
+    } else {
+      last_ticks_valid = 0;
+    }
     struct spa_buffer *buf = b->buffer;
     uint8_t *dest = buf->datas[0].data;
     if (dest != NULL) {
@@ -962,6 +997,7 @@ static void on_process(void *userdata) {
           bytes_we_can_transfer = audio_occupancy;
 
         n_frames = bytes_we_can_transfer / stride;
+        output_break_in_progress = 0;
 
         size_t bytes_to_end_of_buffer = (size_t)(audio_umb - audio_toq); // must be zero or positive
         if (bytes_we_can_transfer <= bytes_to_end_of_buffer) {
@@ -993,6 +1029,13 @@ static void on_process(void *userdata) {
       pw_stream_queue_buffer(local_data->stream, b);
 
     } // (else the first data block does not contain a data pointer)
+  } else {
+    last_ticks_valid = 0;
+    if ((stream_is_active != 0) && (output_break_in_progress == 0)) {
+      // playing has started and the audio has run out
+      output_break_count++;
+      output_break_in_progress = 1;
+    }
   }
   pthread_mutex_unlock(&buffer_mutex);
 }
@@ -1019,6 +1062,26 @@ static void on_state_changed(__attribute__((unused)) void *userdata,
       stream_is_active = 0;
     }
   }
+  switch (new_state) {
+  case PW_STREAM_STATE_STREAMING:
+    announce_device_state("playing");
+    break;
+  case PW_STREAM_STATE_PAUSED:
+    announce_device_state("connected");
+    break;
+  case PW_STREAM_STATE_UNCONNECTED:
+  case PW_STREAM_STATE_ERROR:
+    announce_device_state("disconnected");
+    break;
+  default: // connecting
+    break;
+  }
+}
+
+static void raw_stats(output_raw_stats_t *stats) {
+  pthread_mutex_lock(&buffer_mutex);
+  stats->output_breaks = output_break_count;
+  pthread_mutex_unlock(&buffer_mutex);
 }
 
 static const struct pw_stream_events stream_events = {PW_VERSION_STREAM_EVENTS,
@@ -1105,6 +1168,7 @@ static int init(__attribute__((unused)) int argc, __attribute__((unused)) char *
   audio_size = 0;
   current_encoded_output_format = 0;
   enable_fill = 1;
+  announce_device_state("disconnected"); // the initial state
 
   int largc = 0;
   pw_init(&largc, NULL);
@@ -1604,6 +1668,7 @@ audio_output audio_pw = {.name = "pipewire",
                          .flush = &flush,
                          .delay = &delay,
                          .stats = NULL,
+                         .raw_stats = &raw_stats,
                          .play = &play,
                          .volume = NULL,   // set in init(), depending on configuration
                          .parameters = NULL, // set in init(), depending on configuration

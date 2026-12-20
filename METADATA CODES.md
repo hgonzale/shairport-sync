@@ -27,7 +27,7 @@ Shairport SyNC itself).
 | `daid` | DACP-ID for source remote control. |
 | `dapo` | Port number of the source's remote control. |
 | `disc` | AirPlay 2: IP of a disconnected client. |
-| `dvst` | Output device state on change: `"playing"`, `"connected"`, `"disconnected"` or `"busy"`. ALSA only. |
+| `dvst` | Output device state on change: `"playing"`, `"connected"`, `"disconnected"` or `"busy"`. Backends: alsa, pipewire, pulseaudio, sndio, coreaudio. `"busy"` is alsa only. |
 | `mdst` | A sequence of metadata is about to start. |
 | `mden` | A sequence of metadata has ended. |
 | `odsc` | Output format description string (e.g. `"44100/S16_LE/2"`), sent once per session. |
