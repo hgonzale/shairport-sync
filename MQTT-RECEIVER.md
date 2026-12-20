@@ -15,7 +15,6 @@ mqtt =
 	hostname = "...";
 	topic = "shairport";     // <topic> below
 	publish_parsed = "yes";  // active and playing
-	publish_retain = "yes";  // recommended, see section 6
 //	stats_interval = 2.0;    // seconds of audio between stats messages, 0.5 to 60.0; 0.0 is off
 //	keep_alive = 20;         // seconds, 5 to 3600, see section 3.2
 };
@@ -31,12 +30,12 @@ All other topics in section 2 are published whenever MQTT is enabled.
 |---|---|---|---|---|
 | `<topic>/status` | `online`, `offline` or `lost` | always | 1 | section 3 |
 | `<topic>/instance` | JSON, section 4.1 | always | 1 | on connect |
-| `<topic>/active` | `1` or `0` | `publish_retain` | 0 | on change and on connect |
-| `<topic>/playing` | `1` or `0` | `publish_retain` | 0 | on change and on connect |
-| `<topic>/session_source` | text, section 4.2 | `publish_retain` | 0 | at session start and on connect |
-| `<topic>/session_output` | text, section 4.2 | `publish_retain` | 0 | at session start and on connect |
-| `<topic>/clock_status` | text, section 4.3 | `publish_retain` | 0 | on change and on connect |
-| `<topic>/device_state` | text, section 4.3 | `publish_retain` | 0 | on change and on connect |
+| `<topic>/active` | `1` or `0` | always | 1 | on change and on connect |
+| `<topic>/playing` | `1` or `0` | always | 1 | on change and on connect |
+| `<topic>/session_source` | text, section 4.2 | always | 1 | at session start and on connect |
+| `<topic>/session_output` | text, section 4.2 | always | 1 | at session start and on connect |
+| `<topic>/clock_status` | text, section 4.3 | always | 1 | on change and on connect |
+| `<topic>/device_state` | text, section 4.3 | always | 1 | on change and on connect |
 | `<topic>/stats` | JSON, section 4.4 | `publish_retain` | 0 | every `stats_interval` seconds of audio output, and at session end |
 
 "On connect" means every time Shairport Sync connects to the broker, including reconnections.
@@ -140,10 +139,12 @@ Both descriptions are sent before the session's first `stats` message. Fields ar
 |---|---|
 | `ok` | Clock usable. |
 | `not_ready`, `not_valid`, `no_anchor_info`, `no_master`, `not_synchronised`, `data_unavailable`, `unknown` | Clock not usable yet or lost. |
-| `service_unavailable` | NQPTP not running. |
+| `service_unavailable` | NQPTP has not run since boot: its shared memory is not set up. |
 | `access_error` | NQPTP cannot be read. |
 | `version_mismatch` | NQPTP needs updating. |
 | empty | No AirPlay 2 session playing. The empty payload deletes the retained value. Classic AirPlay never sets this topic. |
+
+Stopping NQPTP during playback is not detected: Shairport Sync keeps reading the last clock data NQPTP left in shared memory, and the status stays `ok`.
 
 `device_state` is the output device state. Only the `alsa` backend publishes it, from startup.
 
@@ -313,11 +314,6 @@ Audio is clean over a window when: state is PLAYING, `clock_status` is `ok` (Air
 
 ## 6. Retained messages
 
-`status` and `instance` are always retained. The other topics follow `publish_retain`:
+All topics except `stats` are always retained, with QoS 1, so a receiver that connects mid-session gets the current state and the current session's formats at once.
 
-| `publish_retain` | A receiver that connects later |
-|---|---|
-| `yes` (recommended) | Gets every topic at once, including the current session's descriptions. |
-| `no` | Waits for the next change or reconnection for states and descriptions, and can't use `stats` until the next session starts. |
-
-All topics except `status` and `instance` use QoS 0. A lost `stats` message only lengthens the next window. A lost description is restored at the next reconnection.
+`stats` follows `publish_retain`, with QoS 0. With `no`, a receiver that connects later waits up to `stats_interval` for the first one. A lost `stats` message only lengthens the next window.
