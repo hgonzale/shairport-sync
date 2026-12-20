@@ -175,19 +175,13 @@ static mqtt_description_t mqtt_descriptions[] = {{'sesr', "session_source", 0, "
                                                  {'clks', "clock_status", 0, ""},
                                                  {'dvst', "device_state", 0, ""}};
 
+static void publish_retained(struct mosquitto *mosq, const char *subtopic, const char *payload);
+
+// Always retained, so a receiver that connects mid-session gets the current values. An empty value
+// is sent as a zero-length payload, bypassing empty_payload_substitute, which deletes it.
 static void publish_description_locked(mqtt_description_t *d) {
-  if (connected == 1) {
-    if (d->value[0] != '\0') {
-      mqtt_publish((char *)d->topic, d->value, strlen(d->value));
-    } else {
-      // zero length, bypassing empty_payload_substitute, so the retained value is deleted
-      char fulltopic[strlen(config.mqtt_topic) + strlen(d->topic) + 2];
-      snprintf(fulltopic, sizeof(fulltopic), "%s/%s", config.mqtt_topic, d->topic);
-      if (mosquitto_publish(global_mosq, NULL, fulltopic, 0, NULL, 0,
-                            config.mqtt_publish_retain) != MOSQ_ERR_SUCCESS)
-        debug(1, "[MQTT]: could not clear %s", fulltopic);
-    }
-  }
+  if (connected == 1)
+    publish_retained(global_mosq, d->topic, d->value);
 }
 
 // keep a description, and publish it if connected; returns 1 if the code is a description
@@ -240,9 +234,10 @@ static void make_instance_payload(void) {
   free(version);
 }
 
+// always retained, like the descriptions
 static void publish_state_locked(const char *topic, int value) {
   if (config.mqtt_publish_parsed && (connected == 1))
-    mqtt_publish((char *)topic, value ? "1" : "0", 1);
+    publish_retained(global_mosq, topic, value ? "1" : "0");
 }
 
 // keep the state, and publish it if connected
