@@ -33,6 +33,9 @@
 
 #include "audio.h"
 #include "common.h"
+#ifdef CONFIG_METADATA
+#include "metadata/core.h"
+#endif
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
 #include <CoreAudio/HostTime.h>
@@ -61,12 +64,27 @@ static size_t audio_size, audio_occupancy;
 static uint64_t last_render_host_time = 0; // when its first frame will be presented
 static uint32_t last_render_frames = 0;
 
+// Underruns since the program started, for the raw statistics: renders that ran out of audio
+// after play() had queued some. Under buffer_mutex.
+static uint64_t output_break_count = 0;
+static int audio_queued = 0;             // play() has queued audio since the last reset
+static int output_break_in_progress = 0; // the last render ran out of audio
+
+// the output device state, for 'ssnc/dvst'
+static void announce_device_state(void) {
+#ifdef CONFIG_METADATA
+  send_device_state(unit_running ? "playing" : unit_initialized ? "connected" : "disconnected");
+#endif
+}
+
 static void reset_ring_buffer(void) {
   audio_toq = audio_eoq = audio_lmb;
   audio_umb = audio_lmb + audio_size;
   audio_occupancy = 0;
   last_render_host_time = 0;
   last_render_frames = 0;
+  audio_queued = 0;
+  output_break_in_progress = 0;
 }
 
 static OSStatus render_callback(__attribute__((unused)) void *ref,
@@ -98,6 +116,14 @@ static OSStatus render_callback(__attribute__((unused)) void *ref,
   if (time_stamp->mFlags & kAudioTimeStampHostTimeValid) {
     last_render_host_time = time_stamp->mHostTime;
     last_render_frames = frames;
+  }
+  if (bytes_copied < bytes_wanted) {
+    if ((audio_queued != 0) && (output_break_in_progress == 0)) {
+      output_break_count++;
+      output_break_in_progress = 1;
+    }
+  } else {
+    output_break_in_progress = 0;
   }
   pthread_mutex_unlock(&buffer_mutex);
   if (bytes_copied < bytes_wanted)
@@ -213,6 +239,7 @@ static int init(__attribute__((unused)) int argc, __attribute__((unused)) char *
   if (AudioUnitSetProperty(output_unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input,
                            0, &callback, sizeof(callback)) != noErr)
     die("coreaudio: can't set the render callback.");
+  announce_device_state(); // the initial state
   return 0;
 }
 
@@ -265,6 +292,7 @@ static int configure(int32_t requested_encoded_format, char **resulting_channel_
     AudioUnitUninitialize(output_unit);
     unit_initialized = 0;
   }
+  announce_device_state();
 
   AudioStreamBasicDescription stream_format = {.mSampleRate = rate,
                                                .mFormatID = kAudioFormatLinearPCM,
@@ -289,6 +317,7 @@ static int configure(int32_t requested_encoded_format, char **resulting_channel_
     return EIO;
   }
   unit_initialized = 1;
+  announce_device_state();
 
   pthread_mutex_lock(&buffer_mutex);
   free(audio_lmb);
@@ -330,6 +359,8 @@ static int play(void *buf, int samples, __attribute__((unused)) int sample_type,
     if (audio_eoq == audio_umb)
       audio_eoq = audio_lmb;
     audio_occupancy += bytes_to_transfer;
+    if (bytes_to_transfer > 0)
+      audio_queued = 1;
     pthread_mutex_unlock(&buffer_mutex);
     total_bytes_to_transfer -= bytes_to_transfer;
     if (total_bytes_to_transfer > 0) {
@@ -339,10 +370,12 @@ static int play(void *buf, int samples, __attribute__((unused)) int sample_type,
 
   if ((!unit_running) && (unit_initialized)) {
     OSStatus status = AudioOutputUnitStart(output_unit);
-    if (status == noErr)
+    if (status == noErr) {
       unit_running = 1;
-    else
+      announce_device_state();
+    } else {
       warn("coreaudio: can't start the output unit (error %d).", (int)status);
+    }
   }
   return 0;
 }
@@ -395,10 +428,17 @@ static void flush(void) {
   pthread_mutex_unlock(&buffer_mutex);
 }
 
+static void raw_stats(output_raw_stats_t *stats) {
+  pthread_mutex_lock(&buffer_mutex);
+  stats->output_breaks = output_break_count;
+  pthread_mutex_unlock(&buffer_mutex);
+}
+
 static void stop(void) {
   if (unit_running) {
     AudioOutputUnitStop(output_unit);
     unit_running = 0;
+    announce_device_state();
   }
   flush();
 }
@@ -415,6 +455,7 @@ audio_output audio_coreaudio = {.name = "coreaudio",
                                 .flush = &flush,
                                 .delay = &delay,
                                 .stats = NULL,
+                                .raw_stats = &raw_stats,
                                 .play = &play,
                                 .volume = NULL,
                                 .parameters = NULL,

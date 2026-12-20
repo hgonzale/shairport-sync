@@ -161,6 +161,8 @@
 //    ``
 
 int metadata_running = 0;
+// guards metadata_running against send_device_state(), which backends may call during shutdown
+static pthread_mutex_t device_state_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void metadata_pack_cleanup_function(void *arg) {
   // debug(1, "metadata_pack_cleanup_function called");
@@ -196,6 +198,9 @@ void metadata_init(void) {
 void metadata_stop(void) {
   if (metadata_running) {
     debug(2, "metadata_stop called.");
+    pthread_mutex_lock(&device_state_mutex);
+    metadata_running = 0; // stop send_device_state() using the queues
+    pthread_mutex_unlock(&device_state_mutex);
 
 #ifdef CONFIG_MQTT
     metadata_mqtt_queue_stop();
@@ -347,7 +352,6 @@ int send_ssnc_metadata(const uint32_t code, const char *data, const uint32_t len
 
 // Sends the output device state as 'ssnc/dvst' if it changed. Backends call this whenever it may
 // have. Before metadata is running, the state is kept, and metadata_init() sends it.
-static pthread_mutex_t device_state_mutex = PTHREAD_MUTEX_INITIALIZER;
 static const char *device_state_current = NULL; // the states are string constants
 static const char *device_state_sent = NULL;
 

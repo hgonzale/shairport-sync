@@ -147,14 +147,14 @@ Both descriptions are sent before the session's first `stats` message. Fields ar
 
 Stopping NQPTP during playback is not detected: Shairport Sync keeps reading the last clock data NQPTP left in shared memory, and the status stays `ok`.
 
-`device_state` is the output device state. Only the `alsa` backend publishes it, from startup.
+`device_state` is the output device state. The `alsa`, `pipewire`, `pulseaudio`, `sndio` and `coreaudio` backends publish it, from startup.
 
 | Value | Meaning |
 |---|---|
 | `playing` | Open, playing. |
 | `connected` | Open, idle. |
 | `disconnected` | Closed, e.g. not needed. |
-| `busy` | Another program holds the device. |
+| `busy` | Another program holds the device. `alsa` only. |
 
 ### 4.4 `stats`
 
@@ -233,8 +233,18 @@ Input counters advance as audio arrives, while sessions follow the output. When 
 | `dac_frames` | uint | counter | Frames played by the device: everything written this session, including device fill silence, minus `dac_queue_frames`. `null` if the backend can't report its delay, and in the first message after a flush or a format change. |
 | `dac_raw_us` | uint | gauge | Time `dac_frames` was measured, same clock as `t_us`. |
 | `dac_corrected_us` | uint | gauge | Same moment, `CLOCK_MONOTONIC` (NTP disciplined). |
-| `output_breaks` | uint | counter (process) | Device underruns and write errors. Audible. `null` unless `alsa`. |
+| `output_breaks` | uint | counter (process) | Output underruns. Audible. See below. |
 | `dac_queue_frames` | uint | gauge | Frames in the device buffer. Near 0 means close to an underrun. `null` if the backend can't report its delay. |
+
+`output_breaks` by backend:
+
+| Backend | Counts |
+|---|---|
+| `alsa` | Device underruns and write errors. |
+| `pipewire` | Shairport Sync's buffer running empty while playing, and graph cycles that skipped Shairport Sync's stream. |
+| `pulseaudio` | Server underflows. |
+| `coreaudio` | Shairport Sync's buffer running empty while playing. |
+| others | Nothing: `null`. |
 
 ## 5. Receiver rules
 
@@ -296,7 +306,7 @@ First match wins:
 
 When `status` is not `online`, ignore the other topics: their retained values may predate a failure.
 
-Audio is clean over a window when: state is PLAYING, `clock_status` is `ok` (AirPlay 2), `device_state` is `playing` (ALSA), volume is not muted (`volume` in [MQTT.md](MQTT.md)), and all audible faults are 0.
+Audio is clean over a window when: state is PLAYING, `clock_status` is `ok` (AirPlay 2), `device_state` is `playing` (if published), volume is not muted (`volume` in [MQTT.md](MQTT.md)), and all audible faults are 0.
 
 ### 5.3 Restarts and crashes
 

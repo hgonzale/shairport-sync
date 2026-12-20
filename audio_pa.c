@@ -29,6 +29,9 @@
 
 #include "audio.h"
 #include "common.h"
+#ifdef CONFIG_METADATA
+#include "metadata/core.h"
+#endif
 #include <errno.h>
 #include <pthread.h>
 #include <pulse/pulseaudio.h>
@@ -80,6 +83,21 @@ void context_state_cb(pa_context *context, void *mainloop);
 void stream_state_cb(pa_stream *s, void *mainloop);
 void stream_success_cb(pa_stream *stream, int success, void *userdata);
 void stream_write_cb(pa_stream *stream, size_t requested_bytes, void *userdata);
+static void stream_underflow_cb(pa_stream *stream, void *userdata);
+
+// Underruns reported by the server since the program started, for the raw statistics.
+// Under buffer_mutex.
+static uint64_t output_break_count = 0;
+
+// The output device state, for 'ssnc/dvst'. Call with the mainloop locked or from a callback.
+static void announce_device_state(void) {
+#ifdef CONFIG_METADATA
+  if ((stream != NULL) && (pa_stream_get_state(stream) == PA_STREAM_READY))
+    send_device_state(pa_stream_is_corked(stream) ? "connected" : "playing");
+  else
+    send_device_state("disconnected");
+#endif
+}
 
 int status_error_notifications = 0;
 static void check_pa_stream_status(pa_stream *p, const char *message) {
@@ -200,8 +218,9 @@ static int configure(int32_t requested_encoded_format, char **resulting_channel_
       }
       pa_stream_disconnect(stream);
       pa_stream_unref(stream);
-      pa_threaded_mainloop_unlock(mainloop);
       stream = NULL;
+      announce_device_state();
+      pa_threaded_mainloop_unlock(mainloop);
     }
 
     audio_size = RATE_FROM_ENCODED_FORMAT(current_encoded_output_format) *
@@ -421,6 +440,7 @@ static int configure(int32_t requested_encoded_format, char **resulting_channel_
     stream = pa_stream_new(context, "Playback", &sample_specifications, &map);
     pa_stream_set_state_callback(stream, stream_state_cb, mainloop);
     pa_stream_set_write_callback(stream, stream_write_cb, mainloop);
+    pa_stream_set_underflow_callback(stream, stream_underflow_cb, NULL);
 
     // recommended settings, i.e. server uses sensible values
     pa_buffer_attr buffer_attr;
@@ -460,6 +480,7 @@ static int configure(int32_t requested_encoded_format, char **resulting_channel_
         break;
       pa_threaded_mainloop_wait(mainloop);
     }
+    announce_device_state();
 
     pa_threaded_mainloop_unlock(mainloop);
 
@@ -571,6 +592,7 @@ static int init(__attribute__((unused)) int argc, __attribute__((unused)) char *
     pa_threaded_mainloop_wait(mainloop);
   }
   pa_threaded_mainloop_unlock(mainloop);
+  announce_device_state(); // the initial state
   return 0;
 }
 
@@ -631,6 +653,7 @@ static int play(void *buf, int samples, __attribute__((unused)) int sample_type,
     pthread_mutex_unlock(&buffer_mutex);
     pa_threaded_mainloop_lock(mainloop);
     pa_stream_cork(stream, 0, stream_success_cb, mainloop);
+    announce_device_state();
     pa_threaded_mainloop_unlock(mainloop);
   } else {
     pthread_mutex_unlock(&buffer_mutex);
@@ -675,6 +698,7 @@ static void flush(void) {
       // debug(1,"Flush and cork for flush.");
       pa_stream_flush(stream, stream_success_cb, NULL);
       pa_stream_cork(stream, 1, stream_success_cb, mainloop);
+      announce_device_state();
     }
     pa_threaded_mainloop_unlock(mainloop);
   }
@@ -695,6 +719,7 @@ static void stop(void) {
       // debug(1,"Flush and cork for stop.");
       pa_stream_flush(stream, stream_success_cb, NULL);
       pa_stream_cork(stream, 1, stream_success_cb, mainloop);
+      announce_device_state();
     }
     pa_threaded_mainloop_unlock(mainloop);
   }
@@ -712,7 +737,21 @@ void context_state_cb(__attribute__((unused)) pa_context *local_context, void *l
 
 void stream_state_cb(__attribute__((unused)) pa_stream *s, void *local_mainloop) {
   // debug(1,"stream_state_cb called.");
+  announce_device_state();
   pa_threaded_mainloop_signal(local_mainloop, 0);
+}
+
+static void stream_underflow_cb(__attribute__((unused)) pa_stream *s,
+                                __attribute__((unused)) void *userdata) {
+  pthread_mutex_lock(&buffer_mutex);
+  output_break_count++;
+  pthread_mutex_unlock(&buffer_mutex);
+}
+
+static void raw_stats(output_raw_stats_t *stats) {
+  pthread_mutex_lock(&buffer_mutex);
+  stats->output_breaks = output_break_count;
+  pthread_mutex_unlock(&buffer_mutex);
 }
 
 void stream_write_cb(pa_stream *local_stream, size_t requested_bytes,
@@ -789,6 +828,7 @@ audio_output audio_pa = {.name = "pulseaudio",
                          .flush = &flush,
                          .delay = &pa_delay,
                          .stats = NULL,
+                         .raw_stats = &raw_stats,
                          .play = &play,
                          .volume = NULL,
                          .parameters = NULL,

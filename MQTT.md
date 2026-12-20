@@ -140,7 +140,7 @@ Here are the 'ssnc' codes defined so far:
  * `sesr` -- session source format, e.g. "9f1c2a7be04d5531/Classic/ALAC/44100/S16_LE/2". See [MQTT-RECEIVER.md](MQTT-RECEIVER.md).
  * `seso` -- session output format, e.g. "9f1c2a7be04d5531/44100/S32_LE/2". See [MQTT-RECEIVER.md](MQTT-RECEIVER.md).
  * `clks` -- AirPlay 2 clock status, e.g. "ok", while an AirPlay 2 session plays. Empty when it stops.
- * `dvst` -- output device state: "playing", "connected", "disconnected" or "busy". ALSA only.
+ * `dvst` -- output device state: "playing", "connected", "disconnected" or "busy". Backends: alsa, pipewire, pulseaudio, sndio, coreaudio. "busy" is alsa only.
  * `pvol` -- play volume. The volume is sent as a string -- "airplay_volume,volume,lowest_volume,highest_volume", where "volume", "lowest_volume" and "highest_volume" are given in dB. The "airplay_volume" is what's sent by the source (e.g. iTunes) to the player, and is from 0.00 down to -30.00, with -144.00 meaning "mute". This is linear on the volume control slider of iTunes or iOS AirPlay. If the volume setting is being ignored by Shairport Sync itself, the volume, lowest_volume and highest_volume values are zero.
  * `snam` -- a device e.g. "Joe's iPhone" has started a play session. Specifically, it's the "X-Apple-Client-Name" string for AP1, or direct from the configuration Plist for AP2.
  * `snua` -- a "user agent" e.g. "iTunes/12..." has started a play session. Specifically, it's the "User-Agent" string.
