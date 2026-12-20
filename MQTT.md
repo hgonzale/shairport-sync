@@ -50,22 +50,29 @@ mqtt =
 	publish_cover = "yes"; // Whether to publish the cover over MQTT in binary form. This may lead to a bit of load on the broker.
 //	publish_retain = "no"; // Whether to set the retain flag on published MQTT messages. When enabled, the broker stores the last message for each topic so new subscribers receive the most recent value immediately.
 //	enable_remote = "no"; // Whether to remote control via MQTT. RC is available under `topic`/remote.
-//	publish_status = "no"; // Whether to publish `topic`/status and `topic`/instance. See below.
-//	keepalive = 60; // Seconds, 5 to 3600. The broker publishes `lost` within 1.5 times this after a power or network failure.
+//	keep_alive = 20; // Seconds, 5 to 3600. See below.
+//	stats_interval = 2.0; // Seconds of audio output between statistics, 0.5 to 60.0, or 0.0 for none. See below.
 };
 ```
-**Important:** Either `publish_raw`, `publish_parsed`, or `publish_cover` need to be set in the MQTT configuration. Otherwise, no messages will be published.
+**Important:** Without `publish_raw`, `publish_parsed` or `publish_cover`, only the status and statistics topics below are published.
 
 ## Status, Instance and Statistics
 
-For remote monitoring:
+For remote monitoring, these topics are published whenever MQTT is enabled, whatever `publish_parsed` and `metadata.enabled` say:
 
-| Setting | Publishes |
+| Topic | Content |
 |---|---|
-| `mqtt.publish_status = "yes"` | `topic`/status: `online`, `offline` (stopped by `SIGTERM` or `SIGINT`) or `lost` (MQTT last will: crash, kill, power or network failure). `topic`/instance: process identity as JSON. Both retained. |
-| `metadata.stats_interval = 1.0` (0.5 to 60) | `topic`/stats: JSON counters and gauges every interval of audio output, also sent as `ssnc/stat`. Needs `publish_parsed`. The log is unchanged. |
-| `mqtt.publish_parsed = "yes"` | `topic`/session_source, `topic`/session_output, `topic`/clock_status, `topic`/device_state: plain text, on change and on every connect. |
-| `mqtt.keepalive = 60` | The broker publishes `lost` within 1.5 × this after a power or network failure. |
+| `topic`/status | `online`, `offline` (stopped by `SIGTERM` or `SIGINT`) or `lost` (MQTT last will: crash, kill, power or network failure). Retained. |
+| `topic`/instance | Process identity as JSON. Retained. |
+| `topic`/stats | JSON counters and gauges every `stats_interval` seconds of audio output. |
+| `topic`/session_source, `topic`/session_output, `topic`/clock_status, `topic`/device_state | Plain text, on change and on every connect. |
+
+| Setting | Default | Effect |
+|---|---|---|
+| `mqtt.keep_alive` | 20 | The broker publishes `lost` within 1.5 × this after a power or network failure. 5 to 3600 seconds. |
+| `mqtt.stats_interval` | 2.0 | Seconds of audio output between `stats` messages, 0.5 to 60.0, or 0.0 for none. The log is unchanged. |
+
+With `metadata.enabled = "no"`, no track metadata is requested or published; the topics above, and `active` and `playing` with `publish_parsed`, still are.
 
 Topics, data model and receiver rules: [MQTT-RECEIVER.md](MQTT-RECEIVER.md).
 

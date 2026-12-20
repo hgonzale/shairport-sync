@@ -315,6 +315,27 @@ int send_metadata(const uint32_t type, const uint32_t code, const char *data, co
     rc = send_metadata_to_mqtt_queue(type, code, data, length, carrier, block);
 #endif
   }
+#ifdef CONFIG_MQTT
+  // With metadata off, MQTT still gets status and statistics, but no track metadata.
+  else if ((config.mqtt_enabled) && (type == 'ssnc')) {
+    switch (code) {
+    case 'stat': // statistics
+    case 'sesr': // session source format
+    case 'seso': // session output format
+    case 'clks': // AirPlay 2 clock status
+    case 'dvst': // output device state
+    case 'abeg': // active and playing states
+    case 'aend':
+    case 'pbeg':
+    case 'prsm':
+    case 'pend':
+      rc = send_metadata_to_mqtt_queue(type, code, data, length, carrier, block);
+      break;
+    default:
+      break;
+    }
+  }
+#endif
   return rc;
 }
 

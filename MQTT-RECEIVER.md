@@ -9,23 +9,19 @@ For MQTT setup, see [MQTT.md](MQTT.md).
 ## 1. Configuration
 
 ```
-metadata =
-{
-	enabled = "yes";
-	stats_interval = 1.0; // seconds of audio between stats messages, 0.5 to 60.0; 0.0 (default) is off
-};
-
 mqtt =
 {
 	enabled = "yes";
 	hostname = "...";
 	topic = "shairport";     // <topic> below
-	publish_parsed = "yes";  // all topics except status and instance
-	publish_status = "yes";  // status and instance
+	publish_parsed = "yes";  // active and playing
 	publish_retain = "yes";  // recommended, see section 6
-//	keepalive = 60;          // seconds, 5 to 3600, see section 3.2
+//	stats_interval = 2.0;    // seconds of audio between stats messages, 0.5 to 60.0; 0.0 is off
+//	keep_alive = 20;         // seconds, 5 to 3600, see section 3.2
 };
 ```
+
+All other topics in section 2 are published whenever MQTT is enabled.
 
 `stats_interval` does not change the statistics in the log. The receiver needs its value for the STALLED rule in section 5.2.
 
@@ -47,7 +43,7 @@ mqtt =
 
 `active` is the AirPlay session state, see [MQTT.md](MQTT.md#overall-active-states). `playing` is 1 while audio is being played.
 
-The last five topics are also sent as `ssnc` metadata, so they appear on the metadata pipe and, with `publish_raw`, at `<topic>/ssnc/<code>`:
+The last five topics are also sent as `ssnc` metadata, so they appear on the metadata pipe (with `metadata.enabled`) and, with `publish_raw`, at `<topic>/ssnc/<code>`:
 
 | Topic | Code |
 |---|---|
@@ -74,7 +70,7 @@ Shairport Sync publishes `offline` and disconnects only when asked to stop by a 
 | Event | `lost` is published |
 |---|---|
 | Crash, fatal error, kill | Immediately: the operating system closes the connection. |
-| Power or network failure | Within 1.5 × `keepalive` of the last message from Shairport Sync: 90 s with the default of 60. With `keepalive = 5`, a cut connection showed `lost` after about 3.5 s. |
+| Power or network failure | Within 1.5 × `keep_alive` of the last message from Shairport Sync: 30 s with the default of 20. With `keep_alive = 5`, a cut connection showed `lost` after about 3.5 s. |
 | Broker restart | Mosquitto publishes the wills of all clients when it shuts down, so `lost` appears, then `online` when Shairport Sync reconnects. |
 
 After a network failure or a broker restart, Shairport Sync reconnects and publishes `online` with the same instance.
@@ -83,7 +79,6 @@ After a network failure or a broker restart, Shairport Sync reconnects and publi
 
 * A process that hangs while idle keeps its connection alive and stays `online`. While playing, a hang shows as STALLED (section 5.2).
 * `status` covers the process and its broker connection, not the audio.
-* After `publish_status` is turned off, the retained `status` and `instance` stay on the broker until deleted, e.g. `mosquitto_pub -t shairport/status -r -n`.
 
 ## 4. Data model
 
