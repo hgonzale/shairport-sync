@@ -176,7 +176,7 @@ static mqtt_description_t mqtt_descriptions[] = {{'sesr', "session_source", 0, "
                                                  {'dvst', "device_state", 0, ""}};
 
 static void publish_description_locked(mqtt_description_t *d) {
-  if (config.mqtt_publish_parsed && (connected == 1)) {
+  if (connected == 1) {
     if (d->value[0] != '\0') {
       mqtt_publish((char *)d->topic, d->value, strlen(d->value));
     } else {
@@ -267,10 +267,8 @@ void on_connect(struct mosquitto *mosq, __attribute__((unused)) void *userdata, 
   connected = 1;
   debug(2, "[MQTT]: connected");
 
-  if (config.mqtt_publish_status) {
-    publish_retained(mosq, "status", MQTT_STATUS_ONLINE);
-    publish_retained(mosq, "instance", instance_payload);
-  }
+  publish_retained(mosq, "status", MQTT_STATUS_ONLINE);
+  publish_retained(mosq, "instance", instance_payload);
   // restore 'active' and 'playing'; after a restart, this clears them
   pthread_mutex_lock(&mqtt_state_mutex);
   publish_state_locked("active", mqtt_state_active);
@@ -485,6 +483,8 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
     debug(3, "[MQTT]: Client not connected, skipping metadata handling");
     return;
   }
+  if ((type == 'ssnc') && (code == 'stat')) // statistics, already JSON, see MQTT-RECEIVER.md
+    mqtt_publish("stats", data, length);
   if (config.mqtt_publish_raw) {
     uint32_t val;
     char topic[] = "____/____";
@@ -587,9 +587,6 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
       case 'pvol':
         mqtt_publish("volume", data, length);
         break;
-      case 'stat': // raw statistics, already JSON, see MQTT-RECEIVER.md
-        mqtt_publish("stats", data, length);
-        break;
       case 'snam':
         mqtt_publish("client_name", data, length);
         break;
@@ -615,7 +612,7 @@ int initialise_mqtt() {
     debug(1, "[MQTT]: Not initialized, as the hostname is not set");
     return 0;
   }
-  int keepalive = config.mqtt_keepalive != 0 ? config.mqtt_keepalive : 60;
+  int keep_alive = config.mqtt_keep_alive != 0 ? config.mqtt_keep_alive : 20;
   make_instance_payload();
   mosquitto_lib_init();
   if (!(global_mosq = mosquitto_new(config.service_name, true, NULL))) {
@@ -645,16 +642,13 @@ int initialise_mqtt() {
   mosquitto_disconnect_callback_set(global_mosq, on_disconnect);
   mosquitto_connect_callback_set(global_mosq, on_connect);
   // the broker publishes the will if we vanish without disconnecting
-  if (config.mqtt_publish_status) {
-    char statustopic[strlen(config.mqtt_topic) + sizeof("/status")];
-    snprintf(statustopic, sizeof(statustopic), "%s/status", config.mqtt_topic);
-    if (mosquitto_will_set(global_mosq, statustopic, strlen(MQTT_STATUS_LOST), MQTT_STATUS_LOST, 1,
-                           true) !=
-        MOSQ_ERR_SUCCESS)
-      warn("[MQTT]: Could not set the last will on %s", statustopic);
-  }
+  char statustopic[strlen(config.mqtt_topic) + sizeof("/status")];
+  snprintf(statustopic, sizeof(statustopic), "%s/status", config.mqtt_topic);
+  if (mosquitto_will_set(global_mosq, statustopic, strlen(MQTT_STATUS_LOST), MQTT_STATUS_LOST, 1,
+                         true) != MOSQ_ERR_SUCCESS)
+    warn("[MQTT]: Could not set the last will on %s", statustopic);
 
-  if (mosquitto_connect(global_mosq, config.mqtt_hostname, config.mqtt_port, keepalive)) {
+  if (mosquitto_connect(global_mosq, config.mqtt_hostname, config.mqtt_port, keep_alive)) {
     inform("[MQTT]: Could not establish a mqtt connection");
   }
   if (mosquitto_loop_start(global_mosq) != MOSQ_ERR_SUCCESS) {
@@ -717,7 +711,7 @@ void metadata_mqtt_queue_stop() {
   // On any other exit, e.g. a fatal error, stay connected until the process ends: the operating
   // system then closes the connection without a disconnect, and the broker publishes the will.
   // A clean disconnect discards the will, so publish "offline" ourselves first.
-  if (config.mqtt_publish_status && global_mosq != NULL && connected != 0 &&
+  if (global_mosq != NULL && connected != 0 &&
       exit_was_requested_by_signal()) {
     publish_retained(global_mosq, "status", MQTT_STATUS_OFFLINE);
     int stalled = mosquitto_disconnect(global_mosq) != MOSQ_ERR_SUCCESS;

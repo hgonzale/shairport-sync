@@ -224,7 +224,7 @@ typedef struct {
   int get_coverart;
   double metadata_progress_interval; // deprecated 0.0 means no progress reports
   double bitrate_stats_interval; // 0.0 means no bitrate stats.
-  double stats_interval;         // 0.0 means no raw 'ssnc/stat' statistics
+  double stats_interval;         // mqtt.stats_interval; 0.0 means no 'ssnc/stat' statistics
 #endif
 
 #ifdef CONFIG_MQTT
@@ -242,8 +242,7 @@ typedef struct {
   int mqtt_publish_parsed;
   int mqtt_publish_cover;
   int mqtt_publish_retain;
-  int mqtt_publish_status; // retained <topic>/status and <topic>/instance, with a last will
-  int mqtt_keepalive;      // seconds
+  int mqtt_keep_alive; // seconds
   int mqtt_enable_remote;
   int mqtt_enable_autodiscovery;
   char *mqtt_autodiscovery_prefix;

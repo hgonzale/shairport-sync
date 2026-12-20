@@ -1227,13 +1227,6 @@ int parse_options(int argc, char **argv) {
         config.bitrate_stats_interval = dvalue;
       }
 
-      if (config_lookup_float(config.cfg, "metadata.stats_interval", &dvalue)) {
-        if ((dvalue != 0.0) && ((dvalue < 0.5) || (dvalue > 60.0)))
-          die("Invalid metadata stats_interval \"%f\". It should be 0.0 (off) or between 0.5 and "
-              "60.0 seconds",
-              dvalue);
-        config.stats_interval = dvalue;
-      }
             
 
       if (config_lookup_non_empty_string(config.cfg, "metadata.socket_address", &str)) {
@@ -1494,9 +1487,6 @@ int parse_options(int argc, char **argv) {
 
 #ifdef CONFIG_MQTT
       config_set_lookup_bool(config.cfg, "mqtt.enabled", &config.mqtt_enabled);
-      if (config.mqtt_enabled && !config.metadata_enabled) {
-        die("You need to have metadata enabled in order to use mqtt");
-      }
       if (config_lookup_non_empty_string(config.cfg, "mqtt.hostname", &str)) {
         config.mqtt_hostname = (char *)str;
         // TODO: Document that, if this is false, whole mqtt func is disabled
@@ -1548,15 +1538,24 @@ int parse_options(int argc, char **argv) {
       config_set_lookup_bool(config.cfg, "mqtt.publish_parsed", &config.mqtt_publish_parsed);
       config_set_lookup_bool(config.cfg, "mqtt.publish_cover", &config.mqtt_publish_cover);
       config_set_lookup_bool(config.cfg, "mqtt.publish_retain", &config.mqtt_publish_retain);
-      config_set_lookup_bool(config.cfg, "mqtt.publish_status", &config.mqtt_publish_status);
-      config.mqtt_keepalive = 60;
-      if (config_lookup_int(config.cfg, "mqtt.keepalive", &value)) {
+      config.mqtt_keep_alive = 20;
+      if (config_lookup_int(config.cfg, "mqtt.keep_alive", &value)) {
         if ((value < 5) || (value > 3600))
-          die("Invalid mqtt keepalive \"%d\". It should be between 5 and 3600 seconds, default is "
-              "60",
+          die("Invalid mqtt keep_alive \"%d\". It should be between 5 and 3600 seconds, default is "
+              "20",
               value);
-        config.mqtt_keepalive = value;
+        config.mqtt_keep_alive = value;
       }
+      config.stats_interval = 2.0;
+      if (config_lookup_float(config.cfg, "mqtt.stats_interval", &dvalue)) {
+        if ((dvalue != 0.0) && ((dvalue < 0.5) || (dvalue > 60.0)))
+          die("Invalid mqtt stats_interval \"%f\". It should be 0.0 (off) or between 0.5 and "
+              "60.0 seconds, default is 2.0",
+              dvalue);
+        config.stats_interval = dvalue;
+      }
+      if (!config.mqtt_enabled)
+        config.stats_interval = 0.0; // only MQTT publishes the statistics
       if (config.mqtt_publish_cover && !config.get_coverart) {
         die("You need to have metadata.include_cover_art enabled in order to use "
             "mqtt.publish_cover");
@@ -1637,9 +1636,6 @@ int parse_options(int argc, char **argv) {
 
 #ifdef CONFIG_MQTT
     config_set_lookup_bool(config.cfg, "mqtt.enabled", &config.mqtt_enabled);
-    if (config.mqtt_enabled && !config.metadata_enabled) {
-      die("You need to have metadata enabled in order to use mqtt");
-    }
     if (config_lookup_non_empty_string(config.cfg, "mqtt.hostname", &str)) {
       config.mqtt_hostname = (char *)str;
       // TODO: Document that, if this is false, whole mqtt func is disabled
@@ -1691,14 +1687,23 @@ int parse_options(int argc, char **argv) {
     config_set_lookup_bool(config.cfg, "mqtt.publish_parsed", &config.mqtt_publish_parsed);
     config_set_lookup_bool(config.cfg, "mqtt.publish_cover", &config.mqtt_publish_cover);
     config_set_lookup_bool(config.cfg, "mqtt.publish_retain", &config.mqtt_publish_retain);
-    config_set_lookup_bool(config.cfg, "mqtt.publish_status", &config.mqtt_publish_status);
-    config.mqtt_keepalive = 60;
-    if (config_lookup_int(config.cfg, "mqtt.keepalive", &value)) {
+    config.mqtt_keep_alive = 20;
+    if (config_lookup_int(config.cfg, "mqtt.keep_alive", &value)) {
       if ((value < 5) || (value > 3600))
-        die("Invalid mqtt keepalive \"%d\". It should be between 5 and 3600 seconds, default is 60",
+        die("Invalid mqtt keep_alive \"%d\". It should be between 5 and 3600 seconds, default is 20",
             value);
-      config.mqtt_keepalive = value;
+      config.mqtt_keep_alive = value;
     }
+    config.stats_interval = 2.0;
+    if (config_lookup_float(config.cfg, "mqtt.stats_interval", &dvalue)) {
+      if ((dvalue != 0.0) && ((dvalue < 0.5) || (dvalue > 60.0)))
+        die("Invalid mqtt stats_interval \"%f\". It should be 0.0 (off) or between 0.5 and 60.0 "
+            "seconds, default is 2.0",
+            dvalue);
+      config.stats_interval = dvalue;
+    }
+    if (!config.mqtt_enabled)
+      config.stats_interval = 0.0; // only MQTT publishes the statistics
     if (config.mqtt_publish_cover && !config.get_coverart) {
       die("You need to have metadata.include_cover_art enabled in order to use mqtt.publish_cover");
     }
@@ -3607,9 +3612,8 @@ int main(int argc, char **argv) {
           config.mqtt_publish_cover ? "" : " not");
     debug(option_print_level, "mqtt will%s set retain flag.",
           config.mqtt_publish_retain ? "" : " not");
-    debug(option_print_level, "mqtt will%s publish status and instance.",
-          config.mqtt_publish_status ? "" : " not");
-    debug(option_print_level, "mqtt keepalive is %d seconds.", config.mqtt_keepalive);
+    debug(option_print_level, "mqtt keep_alive is %d seconds.", config.mqtt_keep_alive);
+    debug(option_print_level, "mqtt stats_interval is %.1f seconds.", config.stats_interval);
     debug(option_print_level, "mqtt remote control is %sabled.",
           config.mqtt_enable_remote ? "en" : "dis");
     debug(option_print_level, "mqtt autodiscovery is %sabled.",

@@ -50,7 +50,7 @@ Shairport SyNC itself).
 | `seso` | Session output format, e.g. `"9f1c2a7be04d5531/44100/S32_LE/2"`. See [MQTT-RECEIVER.md](MQTT-RECEIVER.md). |
 | `snam` | The name of the AirPlay client (the `X-Apple-Client-Name` string). |
 | `snua` | The user agent of the AirPlay client. |
-| `stat` | Raw playback statistics as JSON, every `metadata.stats_interval` seconds of audio output. See [MQTT-RECEIVER.md](MQTT-RECEIVER.md). |
+| `stat` | Raw playback statistics as JSON, every `mqtt.stats_interval` seconds of audio output. See [MQTT-RECEIVER.md](MQTT-RECEIVER.md). |
 | `stal` | Error: reception of a large piece of metadata (e.g., a picture) has stalled. |
 | `styp` | Stream type description (e.g. `"Classic"`, `"Realtime"`, `"Buffered"`). |
 | `svip` | The IP address used by the player for the play session. |
