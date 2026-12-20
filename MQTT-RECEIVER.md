@@ -169,19 +169,19 @@ A snapshot every `stats_interval` seconds of audio output, plus a final one at s
 
 Groups: `input` is network to buffer, `processing` is synchronisation and correction, `output` is what the backend receives.
 
-Every field is always present. Any field can be `null` (not available) unless marked "never null". Machine-readable: [JSON Schema](documents/mqtt-stats.schema.json).
+Every field is always present. Any field can be `null` (not available) unless marked "never null".
 
-| Type | JSON | Range |
-|---|---|---|
-| uint | integer | 0 to 2^53 − 1 |
-| int | integer | −(2^53 − 1) to 2^53 − 1 |
-| string | string | |
+| Type | JSON |
+|---|---|
+| uint | integer, 0 or more |
+| int | integer |
+| string | string |
 
-The range fits an IEEE double exactly, so no JSON parser loses precision.
+All values stay far below 2^53, so a JSON parser that uses doubles holds them exactly.
 
 | Kind | Meaning |
 |---|---|
-| counter | Cumulative from 0 at session start, or process start where marked "(process)". Never decreases. Wraps to 0 at 2^53, which a receiver treats as a reset. |
+| counter | Cumulative from 0 at session start, or process start where marked "(process)". Never decreases. |
 | gauge | Value at the time of the snapshot. |
 | constant | Fixed for the session. |
 
@@ -244,9 +244,8 @@ Input counters advance as audio arrives, while sessions follow the output. When 
 
 **Comparable messages.** Messages A (older) and B (newer) are comparable if:
 
-1. they have the same `session`,
-2. B's `seq` is greater than A's, and
-3. no counter in B is smaller than in A (`sync_error_sum` exempt).
+1. they have the same `session`, and
+2. B's `seq` is greater than A's.
 
 Otherwise B becomes the new baseline. A gap in `seq` is fine: the window is just longer.
 

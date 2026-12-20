@@ -48,16 +48,6 @@ void raw_stats_clear(raw_stats_t *s) {
     *numbers[i] = RAW_STATS_NULL;
 }
 
-int64_t raw_stats_counter(uint64_t value) {
-  return (int64_t)(value & (uint64_t)RAW_STATS_MAX_INTEGER);
-}
-
-int64_t raw_stats_signed(int64_t value) {
-  if (value == RAW_STATS_NULL)
-    return RAW_STATS_NULL;
-  return value % (RAW_STATS_MAX_INTEGER + 1); // keeps the sign
-}
-
 typedef struct {
   char *buffer;
   size_t size;
