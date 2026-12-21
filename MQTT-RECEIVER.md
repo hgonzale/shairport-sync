@@ -23,7 +23,7 @@ mqtt =
 
 All other topics in section 2 are published whenever MQTT is enabled.
 
-`stats_interval` does not change the statistics in the log. The receiver needs its value for the STALLED rule in section 5.2.
+`stats_interval` does not change the statistics in the log. `instance` publishes its value (section 4.1), which the STALLED rule in section 5.2 needs.
 
 ## 2. Topics
 
@@ -85,7 +85,7 @@ After a network failure or a broker restart, Shairport Sync reconnects and publi
 ### 4.1 `instance`
 
 ```json
-{"v":1,"instance":"9f1c2a7be04d5531","pid":1234,"start_time":1766059200,"version":"5.8.3-dev-...","backend":"alsa"}
+{"v":1,"instance":"9f1c2a7be04d5531","pid":1234,"start_time":1766059200,"version":"5.8.3-dev-...","backend":"alsa","stats_interval":2}
 ```
 
 | Field | Type | Meaning |
@@ -96,6 +96,7 @@ After a network failure or a broker restart, Shairport Sync reconnects and publi
 | `start_time` | uint | Start time, Unix seconds, by the player's clock, which may be wrong before NTP sync. |
 | `version` | string | Version string. |
 | `backend` | string | Output backend, e.g. `alsa`. |
+| `stats_interval` | number | `mqtt.stats_interval`: seconds of audio output between `stats` messages, or `0` when statistics are off. |
 
 ### 4.2 Sessions: `session_source` and `session_output`
 
@@ -300,7 +301,7 @@ First match wins:
 | UNKNOWN | Receiver not connected to the broker, or no `status` received yet. |
 | DOWN | `status` is `lost`. |
 | STOPPED | `status` is `offline`. |
-| STALLED | `status` is `online`, `playing` is `1`, statistics are enabled, and no `stats` arrived for 3 × `stats_interval`. |
+| STALLED | `status` is `online`, `playing` is `1`, statistics are enabled, and no `stats` arrived for 3 × `stats_interval` (from `instance`). |
 | PLAYING | `status` is `online` and `playing` is `1`. |
 | IDLE | `status` is `online`. |
 
