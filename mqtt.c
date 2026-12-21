@@ -229,9 +229,9 @@ static void make_instance_payload(void) {
       *c = '_';
   snprintf(instance_payload, sizeof(instance_payload),
            "{\"v\":1,\"instance\":\"%s\",\"pid\":%d,\"start_time\":%" PRId64
-           ",\"version\":\"%s\",\"backend\":\"%s\"}",
+           ",\"version\":\"%s\",\"backend\":\"%s\",\"stats_interval\":%g}",
            raw_stats_instance(), (int)getpid(), (int64_t)time(NULL), version ? version : "",
-           backend);
+           backend, config.stats_interval);
   free(version);
 }
 
