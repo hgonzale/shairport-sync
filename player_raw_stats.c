@@ -27,6 +27,7 @@
 
 #include "player_raw_stats.h"
 #include "common.h"
+#include "utilities/rtsp_message_utilities.h"
 #include <string.h>
 
 #ifdef CONFIG_METADATA
@@ -127,7 +128,7 @@ static void send_raw_stats(rtsp_conn_info *conn, int ab_mutex_held) {
   if (length > 0)
     send_ssnc_metadata('stat', text, length, 0);
   else
-    debug(1, "Connection %d: raw statistics did not fit the buffer.", conn->connection_number);
+    debug_conn(1, conn, "raw statistics did not fit the buffer.");
 }
 #endif
 
