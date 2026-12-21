@@ -464,9 +464,11 @@ void mqtt_process_metadata(uint32_t type, uint32_t code, char *data, uint32_t le
       break;
     case 'pbeg':
     case 'prsm':
+    case 'pres': // AirPlay 2 resumed
       set_state(&mqtt_state_playing, "playing", 1);
       break;
     case 'pend':
+    case 'paus': // AirPlay 2 paused: no audio and no 'stats' until 'pres'
       set_state(&mqtt_state_playing, "playing", 0);
       break;
     default:
